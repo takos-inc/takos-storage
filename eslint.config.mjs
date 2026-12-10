@@ -3,7 +3,14 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", ".bun-cache/**", ".terraform/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "deploy/takoform-edge-v1/artifacts/**",
+      ".bun-cache/**",
+      ".terraform/**",
+    ],
+  },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
   {
