@@ -12,7 +12,7 @@
       "title": "Cloudflare",
       "description": "Deploy the Cloudflare OpenTofu module.",
       "source": {
-        "url": "https://github.com/tako0614/takos-storage.git",
+        "url": "https://github.com/takos-inc/takos-storage.git",
         "path": "."
       }
     }

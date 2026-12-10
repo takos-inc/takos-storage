@@ -117,46 +117,56 @@ export async function moveDriveObject(
   options: { retainCopyOnFailure?: boolean } = {},
 ): Promise<{ size: number; contentType: string }> {
   const source = await getDriveObject(bucket, sourcePath);
-  if (source.size > maximumBytes) {
-    throw new DriveOperationError(
-      "too_large",
-      `file exceeds the ${maximumBytes}-byte move limit`,
-    );
-  }
-  if (!source.httpEtag) {
-    throw new DriveOperationError(
-      "missing_etag",
-      `source has no ETag: ${sourcePath}`,
-    );
-  }
-  if (source.httpEtag !== expectedSourceEtag) {
-    throw new DriveOperationError(
-      "revision_conflict",
-      `source changed before move: ${sourcePath}`,
-    );
-  }
-  const contentType =
-    source.httpMetadata?.contentType ?? "application/octet-stream";
-  if (replacement) {
-    const destination = await getDriveObject(bucket, destinationPath);
-    try {
-      if (destination.httpEtag !== replacement.expectedDestinationEtag) {
-        throw new DriveOperationError(
-          "revision_conflict",
-          `destination changed before move: ${destinationPath}`,
-        );
+  let sourceBodyConsumed = false;
+  let copied: R2Object | null;
+  let contentType: string;
+  try {
+    if (source.size > maximumBytes) {
+      throw new DriveOperationError(
+        "too_large",
+        `file exceeds the ${maximumBytes}-byte move limit`,
+      );
+    }
+    if (!source.httpEtag) {
+      throw new DriveOperationError(
+        "missing_etag",
+        `source has no ETag: ${sourcePath}`,
+      );
+    }
+    if (source.httpEtag !== expectedSourceEtag) {
+      throw new DriveOperationError(
+        "revision_conflict",
+        `source changed before move: ${sourcePath}`,
+      );
+    }
+    contentType =
+      source.httpMetadata?.contentType ?? "application/octet-stream";
+    if (replacement) {
+      const destination = await getDriveObject(bucket, destinationPath);
+      try {
+        if (destination.httpEtag !== replacement.expectedDestinationEtag) {
+          throw new DriveOperationError(
+            "revision_conflict",
+            `destination changed before move: ${destinationPath}`,
+          );
+        }
+      } finally {
+        await destination.body.cancel();
       }
-    } finally {
-      await destination.body.cancel();
+    }
+    sourceBodyConsumed = true;
+    copied = await bucket.put(driveKey(destinationPath), source.body, {
+      httpMetadata: { ...source.httpMetadata, contentType },
+      customMetadata: source.customMetadata,
+      onlyIf: replacement
+        ? new Headers({ "if-match": replacement.expectedDestinationEtag })
+        : { etagDoesNotMatch: "*" },
+    });
+  } finally {
+    if (!sourceBodyConsumed) {
+      await source.body.cancel().catch(() => undefined);
     }
   }
-  const copied = await bucket.put(driveKey(destinationPath), source.body, {
-    httpMetadata: { ...source.httpMetadata, contentType },
-    customMetadata: source.customMetadata,
-    onlyIf: replacement
-      ? new Headers({ "if-match": replacement.expectedDestinationEtag })
-      : { etagDoesNotMatch: "*" },
-  });
   if (!copied) {
     throw new DriveOperationError(
       replacement ? "revision_conflict" : "destination_exists",

@@ -234,6 +234,7 @@ export async function authorizeInterfaceOAuthBearer(
         authorization: `Bearer ${token}`,
       },
       redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
     });
     if (response.status !== 200) return null;
 

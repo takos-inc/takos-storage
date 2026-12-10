@@ -331,8 +331,9 @@ function cookieHeader(
   return `${name}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
 }
 
-function clearCookie(name: string): string {
-  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+function clearCookie(request: Request, name: string): string {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
 // ---- Open-redirect-safe return_to -------------------------------------------
@@ -593,11 +594,18 @@ function sessionAccessDenied(env: Env, session: AppSession): Response | null {
   return null;
 }
 
-function staleCapsuleSession(env: Env, session: AppSession): Response | null {
+function staleCapsuleSession(
+  env: Env,
+  request: Request,
+  session: AppSession,
+): Response | null {
   if (authConfig(env).capsuleId && session.capsuleId === undefined) {
     return Response.json(
       { error: "reauthentication_required" },
-      { status: 401, headers: { "Set-Cookie": clearCookie(SESSION_COOKIE) } },
+      {
+        status: 401,
+        headers: { "Set-Cookie": clearCookie(request, SESSION_COOKIE) },
+      },
     );
   }
   return null;
@@ -642,7 +650,7 @@ export async function requireAppAuth(
   const crossOrigin = cookieMutationDenied(env, request);
   if (crossOrigin) return crossOrigin;
   const { session, modern } = stored;
-  const stale = staleCapsuleSession(env, session);
+  const stale = staleCapsuleSession(env, request, session);
   if (stale) return stale;
   const denied = sessionAccessDenied(env, session);
   if (denied) return denied;
@@ -674,7 +682,10 @@ export async function requireAppAuth(
     if (error instanceof UserInfoError && error.status === 401) {
       return Response.json(
         { error: "reauthentication_required" },
-        { status: 401, headers: { "Set-Cookie": clearCookie(SESSION_COOKIE) } },
+        {
+          status: 401,
+          headers: { "Set-Cookie": clearCookie(request, SESSION_COOKIE) },
+        },
       );
     }
     return membershipRequired();
@@ -698,7 +709,7 @@ export async function handleAuthRoute(
     const session = await getAppSession(env, request);
     if (!session)
       return Response.json({ error: "unauthorized" }, { status: 401 });
-    const stale = staleCapsuleSession(env, session);
+    const stale = staleCapsuleSession(env, request, session);
     if (stale) return stale;
     const denied = sessionAccessDenied(env, session);
     if (denied) return denied;
@@ -720,7 +731,7 @@ export async function handleAuthRoute(
     return new Response(JSON.stringify({ success: true }), {
       headers: {
         "Content-Type": "application/json",
-        "Set-Cookie": clearCookie(SESSION_COOKIE),
+        "Set-Cookie": clearCookie(request, SESSION_COOKIE),
       },
     });
   }
@@ -782,10 +793,38 @@ export async function handleAuthRoute(
       state.state !== returnedState ||
       state.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return Response.json({ error: "invalid_oauth_state" }, { status: 400 });
+      return Response.json(
+        { error: "invalid_oauth_state" },
+        {
+          status: 400,
+          headers: { "Set-Cookie": clearCookie(request, STATE_COOKIE) },
+        },
+      );
     }
-    const accessToken = await exchangeCode(env, code, state.codeVerifier);
-    const user = await fetchUserInfo(env, accessToken);
+    let accessToken: string;
+    try {
+      accessToken = await exchangeCode(env, code, state.codeVerifier);
+    } catch {
+      return Response.json(
+        { error: "oauth_exchange_failed" },
+        {
+          status: 502,
+          headers: { "Set-Cookie": clearCookie(request, STATE_COOKIE) },
+        },
+      );
+    }
+    let user: Awaited<ReturnType<typeof fetchUserInfo>>;
+    try {
+      user = await fetchUserInfo(env, accessToken);
+    } catch {
+      return Response.json(
+        { error: "oauth_userinfo_failed" },
+        {
+          status: 502,
+          headers: { "Set-Cookie": clearCookie(request, STATE_COOKIE) },
+        },
+      );
+    }
     if (user.appClaims === null) {
       return Response.json({ error: "invalid_app_claim" }, { status: 403 });
     }
@@ -808,12 +847,18 @@ export async function handleAuthRoute(
         ? await sealAppSession({ ...sessionData, accessToken }, env)
         : await seal(sessionData, config.sessionSecret!, "session");
     if (session.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
-      return Response.json({ error: "session_too_large" }, { status: 502 });
+      return Response.json(
+        { error: "session_too_large" },
+        {
+          status: 502,
+          headers: { "Set-Cookie": clearCookie(request, STATE_COOKIE) },
+        },
+      );
     }
     // Re-validate at emit time so a tampered/legacy state cookie can never
     // drive an external Location redirect.
     const headers = new Headers({ Location: safeReturnTo(state.returnTo) });
-    headers.append("Set-Cookie", clearCookie(STATE_COOKIE));
+    headers.append("Set-Cookie", clearCookie(request, STATE_COOKIE));
     headers.append(
       "Set-Cookie",
       cookieHeader(request, SESSION_COOKIE, session, SESSION_MAX_AGE_SECONDS),

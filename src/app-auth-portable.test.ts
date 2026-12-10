@@ -303,6 +303,35 @@ describe("portable registered OIDC runtime inputs", () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  test("callback returns 502 and clears OAuth state cookie on upstream token exchange failure", async () => {
+    const login = await worker.fetch(req("/api/auth/login"), env);
+    const state = new URL(login.headers.get("location")!).searchParams.get(
+      "state",
+    )!;
+    const stateCookie = cookie(login, "takos_app_oauth_state");
+    const fetchMock = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(async () => new Response("bad gateway", { status: 502 }), {
+        preconnect: globalThis.fetch.preconnect,
+      }),
+    );
+    restoreFetch = () => fetchMock.mockRestore();
+
+    const response = await worker.fetch(
+      req(
+        `/api/auth/callback/takos?code=fixture-code&state=${encodeURIComponent(state)}`,
+        stateCookie,
+      ),
+      env,
+    );
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "oauth_exchange_failed" });
+    expect(response.headers.get("set-cookie")).toContain(
+      "takos_app_oauth_state=;",
+    );
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    expect(response.headers.get("set-cookie")).toContain("Secure");
+  });
 });
 
 describe("installed app sign-in claims", () => {

@@ -39,7 +39,10 @@ const ICON_PATH = "/icons/takos-storage.svg";
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-content-type-options": "nosniff",
+    },
   });
 }
 
@@ -48,6 +51,9 @@ function html(body: string): Response {
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
     },
   });
 }
@@ -57,6 +63,7 @@ function svgAsset(body: string): Response {
     headers: {
       "content-type": "image/svg+xml; charset=utf-8",
       "cache-control": "public, max-age=86400",
+      "x-content-type-options": "nosniff",
     },
   });
 }
