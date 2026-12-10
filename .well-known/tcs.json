@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "tcs.repo/v1",
+  "id": "takos-storage",
+  "modulePath": "deploy/takoform-edge-v1",
+  "kind": "storage",
+  "surface": "service",
+  "provider": "edge",
+  "category": "storage",
+  "tags": ["storage", "object-storage", "s3", "files"],
+  "suggestedName": "takos-storage",
+  "name": {
+    "ja": "Takos Storage",
+    "en": "Takos Storage"
+  },
+  "description": {
+    "ja": "ブラウザの Drive UI、HTTP Object API、MCP サーバを備えたセルフホスト可能なオブジェクトストレージです。ワークスペースのファイル保存やアプリ間の共有ストレージとして使えます。",
+    "en": "A self-hostable object storage service with a browser Drive UI, HTTP Object API, and MCP server for workspace files and shared app storage."
+  },
+  "badge": {
+    "ja": "すぐ試せる",
+    "en": "Quick start"
+  },
+  "iconUrl": "public/icons/takos-storage.svg"
+}
