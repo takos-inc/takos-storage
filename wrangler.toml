@@ -1,0 +1,21 @@
+# Direct Cloudflare Wrangler configuration for Takos Storage.
+# Build dist/worker.js first (`bun run build:worker`), create the R2 bucket
+# (`wrangler r2 bucket create takos-storage-objects`), and configure secrets
+# with `wrangler secret put APP_SESSION_SECRET` (and optionally
+# `PUBLISHED_MCP_AUTH_TOKEN`).
+
+name = "takos-storage"
+main = "dist/worker.js"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["global_fetch_strictly_public"]
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "takos-storage-objects"
+
+[vars]
+# APP_URL = "https://storage.example.com"
+# OIDC_ISSUER_URL = "https://accounts.example.com"
+# OIDC_CLIENT_ID = "your-oidc-client-id"
+# APP_CAPSULE_ID = "your-capsule-id"
+# ALLOW_UNAUTHENTICATED_DRIVE = "1"

@@ -1,12 +1,11 @@
 # Security Policy
 
-## 脆弱性の報告
+## Reporting a Vulnerability
 
-セキュリティ上の問題を見つけた場合は、公開 issue ではなく **security@takos.jp** に
-非公開で報告してください。修正が完了するまで詳細を公開しないようお願いします。
+If you discover a security vulnerability in Takos Storage, report it privately to **security@takos.jp** rather than opening a public GitHub issue. Please do not disclose details publicly until a fix is released.
 
-## 報告に含めてほしい情報
+## What to Include
 
-- 影響を受ける機能やコンポーネント
-- 再現手順
-- 想定される影響
+- Affected endpoint, component, or deployment module
+- Steps to reproduce or proof of concept
+- Estimated impact and any suggested remediation

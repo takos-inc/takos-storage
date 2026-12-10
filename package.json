@@ -6,6 +6,7 @@
   "description": "Standalone object-store service (installable Capsule).",
   "license": "AGPL-3.0-only",
   "scripts": {
+    "dev": "bun run scripts/dev-server.ts",
     "build:worker": "bun run scripts/build-worker.ts",
     "smoke:postdeploy": "bun run scripts/post-deploy-smoke.ts",
     "storage:pre-destroy": "bun run scripts/purge-r2-before-destroy.ts",
