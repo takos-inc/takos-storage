@@ -43,6 +43,47 @@ tofu -chdir=deploy/takoform-edge-v1 apply
 
 See [`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md) for custom manifest overrides and write-only secret rotation.
 
+### Local ObjectBucket/1.0.0 candidate
+
+For a **new empty ObjectBucket/1.0.0 resource only**, build the opt-in Worker
+entrypoint to an explicit local path:
+
+```bash
+candidate_dir="$(mktemp -d "${TMPDIR:?set TMPDIR to a local SSD temp directory}/takos-storage-object-bucket.XXXXXX")"
+bun run scripts/build-object-bucket-worker.ts --out "$candidate_dir/worker.mjs"
+bun run scripts/build-object-bucket-worker.ts --check
+```
+
+The single ESM file uses the raw ObjectBucket JavaScript Binding named
+`BUCKET`. The binding is supplied by a WorkerVersion's `bucketBindings`;
+this entrypoint does not select or create a bucket. The build refuses to
+overwrite an existing file, including the published `dist/worker.js`.
+`--check` validates the module without writing it. Storage wraps the Binding
+for its existing Drive, object HTTP and MCP operations. Each live physical
+object is one Storage binary envelope containing the body, Content-Type, custom
+metadata and a fresh revision nonce. The app's 50 MiB object limit fits
+ObjectBucket's single-`put` limit. Public HTTP ETags are opaque validators
+derived from the envelope's Binding ETag; conditional writes resolve them
+against the current envelope and commit with the Binding's atomic `ifMatch`
+or `ifNoneMatch`.
+
+Deletion finalizes the exact tombstone revision with another conditional
+`put`. It leaves a small, logically invisible placeholder rather than calling
+ObjectBucket's unconditional `delete`. A later create-only write replaces
+that placeholder under its exact raw ETag. The placeholder retains its key and
+envelope bytes until reuse or a separate fenced garbage-collection procedure;
+the current candidate has no online physical deletion.
+
+Metadata reads use the first 16 KiB plus the fixed header prefix. Each listing
+scans at most 128 physical entries, including placeholders. Follow the returned
+cursor whenever the page is truncated, even on an empty page. A failed
+finalization can be resumed from the pending deletion shown by Drive.
+
+The candidate has no legacy decoder or migration path. A foreign or old object
+fails closed. Do not mount it on a nonempty R2 or ObjectBucket resource. The
+normal R2 Worker entrypoint, release artifact, manifest and deployment
+configuration remain separate.
+
 ### 2. Local Development
 
 ```bash
