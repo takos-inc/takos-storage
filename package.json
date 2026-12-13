@@ -14,7 +14,8 @@
     "test": "bun test",
     "audit": "bun audit --audit-level=high",
     "check:takoform": "tofu -chdir=deploy/takoform init -backend=false -lockfile=readonly && tofu -chdir=deploy/takoform validate",
-    "check": "bun run fmt:check && bunx tsc --noEmit && bun run check:takoform && bun run test && bun run scripts/build-worker.ts --check",
+    "check:edge-v1": "tofu -chdir=deploy/takoform-edge-v1 init -backend=false -lockfile=readonly && tofu -chdir=deploy/takoform-edge-v1 validate && tofu -chdir=deploy/takoform-edge-v1 test",
+    "check": "bun run fmt:check && bunx tsc --noEmit && bun run check:takoform && bun run check:edge-v1 && bun run test && bun run scripts/build-worker.ts --check",
     "lint": "bunx eslint . --max-warnings=0",
     "fmt": "bunx prettier --write .",
     "fmt:check": "bunx prettier --check ."
