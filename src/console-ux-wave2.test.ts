@@ -562,9 +562,16 @@ describe("Takos Storage Wave 2 UI/UX improvements", () => {
     langBtn.click();
     expect(m.doc.documentElement.lang).toBe("ja");
     expect(m.storage.get("takos-lang")).toBe("ja");
+    expect(m.storage.get("takos-language")).toBe("ja");
     expect(langBtn.textContent).toBe("JA");
     expect(langBtn.getAttribute("aria-pressed")).toBeNull();
     expect(langBtn.getAttribute("aria-label")).toBe("英語に切り替え");
+    const themeBtn = m.doc.getElementById("theme-toggle");
+    expect(themeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(themeBtn.getAttribute("aria-label")).toBe("ダークテーマに切り替え");
+    themeBtn.click();
+    expect(themeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(themeBtn.getAttribute("aria-label")).toBe("ライトテーマに切り替え");
     expect(m.doc.getElementById("q").getAttribute("placeholder")).toBe(
       "ドライブ内を検索",
     );
@@ -575,8 +582,10 @@ describe("Takos Storage Wave 2 UI/UX improvements", () => {
     langBtn.click();
     expect(m.doc.documentElement.lang).toBe("en");
     expect(m.storage.get("takos-lang")).toBe("en");
+    expect(m.storage.get("takos-language")).toBe("en");
     expect(langBtn.textContent).toBe("EN");
     expect(langBtn.getAttribute("aria-pressed")).toBeNull();
+    expect(themeBtn.getAttribute("aria-label")).toBe("Switch to light theme");
   });
 
   test("upload tray shows live N/M progress, retries failed file with CAS if-none-match *, and clears File refs on dismiss", async () => {

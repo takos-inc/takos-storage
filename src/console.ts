@@ -33,6 +33,8 @@ const CATALOGS = {
     clearSearch: "Clear search",
     refresh: "Refresh",
     toggleTheme: "Toggle theme",
+    switchToLightTheme: "Switch to light theme",
+    switchToDarkTheme: "Switch to dark theme",
     switchLang: "Switch language to Japanese",
     breadcrumbLabel: "Breadcrumb",
     close: "Close",
@@ -234,6 +236,8 @@ const CATALOGS = {
     clearSearch: "検索をクリア",
     refresh: "更新",
     toggleTheme: "テーマを切り替え",
+    switchToLightTheme: "ライトテーマに切り替え",
+    switchToDarkTheme: "ダークテーマに切り替え",
     switchLang: "英語に切り替え",
     breadcrumbLabel: "パンくずリスト",
     close: "閉じる",
@@ -1073,7 +1077,7 @@ export function storageConsoleHtml(): string {
       <button type="button" class="text-btn" id="logout" hidden data-i18n="logout">${CATALOGS.en.logout}</button>
       <button id="shortcuts-btn" class="icon-btn" type="button" data-i18n-label="shortcutsTitle" aria-label="${CATALOGS.en.shortcutsTitle}" title="${CATALOGS.en.shortcutsTitle}">${svg(ICON_HELP, 18)}</button>
       <button id="lang-toggle" class="lang-btn" type="button" aria-label="${CATALOGS.en.switchLang}" title="${CATALOGS.en.switchLang}">EN</button>
-      <button id="theme-toggle" class="icon-btn" type="button" data-i18n-label="toggleTheme" aria-label="${CATALOGS.en.toggleTheme}"></button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="${CATALOGS.en.switchToDarkTheme}" aria-pressed="false" title="${CATALOGS.en.switchToDarkTheme}"></button>
     </div>
   </header>
 
@@ -1284,7 +1288,7 @@ export function storageConsoleHtml(): string {
   // ---- Language ----
   var lang = "en";
   try {
-    var storedLang = localStorage.getItem("takos-lang");
+    var storedLang = localStorage.getItem("takos-lang") || localStorage.getItem("takos-language");
     if (storedLang === "ja" || storedLang === "en") lang = storedLang;
     else lang = ((navigator.language || "").toLowerCase().indexOf("ja") === 0) ? "ja" : "en";
   } catch (e) { /* keep en */ }
@@ -1299,6 +1303,18 @@ export function storageConsoleHtml(): string {
   }
   document.documentElement.lang = lang;
   var langBtn = document.getElementById("lang-toggle");
+  var themeBtn = document.getElementById("theme-toggle");
+  var SUN = ${JSON.stringify(svg(ICON_SUN, 18))};
+  var MOON = ${JSON.stringify(svg(ICON_MOON, 18))};
+  function paintTheme() {
+    if (!themeBtn) return;
+    var dark = document.documentElement.dataset.theme === "dark";
+    var label = t(dark ? "switchToLightTheme" : "switchToDarkTheme");
+    themeBtn.innerHTML = dark ? SUN : MOON;
+    themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
+    themeBtn.setAttribute("aria-label", label);
+    themeBtn.setAttribute("title", label);
+  }
   function paintLang() {
     if (!langBtn) return;
     langBtn.textContent = lang.toUpperCase();
@@ -1318,12 +1334,16 @@ export function storageConsoleHtml(): string {
       el.setAttribute("title", t(el.getAttribute("data-i18n-label")));
     });
     paintLang();
+    paintTheme();
   }
   applyI18n();
   if (langBtn) {
     langBtn.addEventListener("click", function () {
       lang = lang === "ja" ? "en" : "ja";
-      try { localStorage.setItem("takos-lang", lang); } catch (e) { /* ignore */ }
+      try {
+        localStorage.setItem("takos-lang", lang);
+        localStorage.setItem("takos-language", lang);
+      } catch (e) { /* ignore */ }
       applyI18n();
       paintUserChip();
       renderUsage();
@@ -1334,19 +1354,30 @@ export function storageConsoleHtml(): string {
   }
 
   // ---- Theme ----
-  var SUN = ${JSON.stringify(svg(ICON_SUN, 18))};
-  var MOON = ${JSON.stringify(svg(ICON_MOON, 18))};
-  var themeBtn = document.getElementById("theme-toggle");
-  function paintTheme() {
-    themeBtn.innerHTML = document.documentElement.dataset.theme === "dark" ? SUN : MOON;
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("takos-theme", next); } catch (e) { /* ignore */ }
+      paintTheme();
+    });
   }
-  paintTheme();
-  themeBtn.addEventListener("click", function () {
-    var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("takos-theme", next); } catch (e) { /* ignore */ }
-    paintTheme();
-  });
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", function (e) {
+      if ((e.key === "takos-lang" || e.key === "takos-language") && (e.newValue === "ja" || e.newValue === "en") && e.newValue !== lang) {
+        lang = e.newValue;
+        applyI18n();
+        paintUserChip();
+        renderUsage();
+        renderTrayHeader();
+        repaintUploadEntries();
+        render();
+      } else if (e.key === "takos-theme" && (e.newValue === "light" || e.newValue === "dark")) {
+        document.documentElement.dataset.theme = e.newValue;
+        paintTheme();
+      }
+    });
+  }
 
   // ---- State ----
   var state = {
