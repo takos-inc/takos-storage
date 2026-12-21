@@ -39,6 +39,7 @@ locals {
   # HTTPS origin from incoming requests on the assigned WorkerEndpoint.
   worker_vars = merge(
     var.app_url != "" ? { APP_URL = var.app_url } : {},
+    local.has_oidc && var.app_url == "" && local.redirect_uri == "" && !local.has_client_secret_var && local.capsule_id != "" && local.accounts_owner_sub != "" ? { APP_ORIGIN_SOURCE = "worker_endpoint" } : {},
     local.accounts_issuer_url != "" ? { OIDC_ISSUER_URL = local.accounts_issuer_url } : {},
     local.has_oidc ? { OIDC_CLIENT_ID = local.accounts_client_id } : {},
     local.has_oidc && local.redirect_uri != "" ? { OIDC_REDIRECT_URI = local.redirect_uri } : {},

@@ -28,6 +28,7 @@ run "oidc_install_provisions_bucket_and_endpoint" {
     takosumi_capsule_id          = "cap_storage_demo"
     takosumi_accounts_issuer_url = "https://accounts.takos.jp"
     takosumi_accounts_client_id  = "storage-public-client"
+    takosumi_accounts_owner_sub  = "owner-subject"
   }
 
   assert {
@@ -55,6 +56,7 @@ run "oidc_install_provisions_bucket_and_endpoint" {
       jsondecode(edge_worker_version.worker.spec.vars_json).APP_CAPSULE_ID == "cap_storage_demo" &&
       jsondecode(edge_worker_version.worker.spec.vars_json).OIDC_ISSUER_URL == "https://accounts.takos.jp" &&
       jsondecode(edge_worker_version.worker.spec.vars_json).OIDC_CLIENT_ID == "storage-public-client" &&
+      jsondecode(edge_worker_version.worker.spec.vars_json).APP_ORIGIN_SOURCE == "worker_endpoint" &&
       !contains(keys(jsondecode(edge_worker_version.worker.spec.vars_json)), "APP_URL")
     )
     error_message = "OIDC vars and APP_CAPSULE_ID must be wired while APP_URL stays omitted when var.app_url is empty."
