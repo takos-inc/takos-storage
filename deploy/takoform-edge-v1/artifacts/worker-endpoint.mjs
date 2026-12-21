@@ -129,6 +129,7 @@ function isValidDrivePath(path, options = {}) {
 
 // src/http-body.ts
 var MAX_STORED_OBJECT_BYTES = 50 * 1024 * 1024;
+var streamLengths = new WeakMap;
 var CONTENT_TYPE_PATTERN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:[ \t]*;[\x20-\x7e]*)?$/u;
 function storedContentType(value) {
   const candidate = (value ?? "").trim();
@@ -144,7 +145,7 @@ class RequestBodyTooLargeError extends Error {
     this.name = "RequestBodyTooLargeError";
   }
 }
-async function boundedRequestBody(request, maximumBytes = MAX_STORED_OBJECT_BYTES) {
+async function boundedRequestBody(request, maximumBytes = MAX_STORED_OBJECT_BYTES, acceptsUnknownLength = false) {
   const rawLength = request.headers.get("content-length");
   let declaredLength;
   if (rawLength !== null) {
@@ -162,7 +163,7 @@ async function boundedRequestBody(request, maximumBytes = MAX_STORED_OBJECT_BYTE
   }
   if (!request.body)
     return { ok: true, body: "", dispose: async () => {} };
-  if (declaredLength === undefined) {
+  if (declaredLength === undefined && !acceptsUnknownLength) {
     return readBoundedBuffer(request.body, maximumBytes);
   }
   let received = 0;
@@ -178,7 +179,9 @@ async function boundedRequestBody(request, maximumBytes = MAX_STORED_OBJECT_BYTE
   });
   const limited = request.body.pipeThrough(limiter);
   const FixedLength = globalThis.FixedLengthStream;
-  const body = FixedLength ? limited.pipeThrough(new FixedLength(declaredLength)) : limited;
+  const body = FixedLength && declaredLength !== undefined ? limited.pipeThrough(new FixedLength(declaredLength)) : limited;
+  if (declaredLength !== undefined)
+    streamLengths.set(body, declaredLength);
   return {
     ok: true,
     body,
@@ -5328,7 +5331,7 @@ async function handleDriveRoute(request, env) {
     if ("response" in precondition)
       return precondition.response;
     const contentType = storedContentType(request.headers.get("content-type"));
-    const body = await boundedRequestBody(request);
+    const body = await boundedRequestBody(request, undefined, env.BUCKET.acceptsUnknownLength);
     if (!body.ok)
       return json({ error: body.error }, body.status);
     try {
@@ -6390,7 +6393,7 @@ async function fetchHandler(request, env, interfaceUserInfoFetch) {
     if ("response" in precondition)
       return precondition.response;
     const contentType = storedContentType(request.headers.get("content-type"));
-    const body = await boundedRequestBody(request);
+    const body = await boundedRequestBody(request, undefined, env.BUCKET.acceptsUnknownLength);
     if (!body.ok)
       return json2({ error: body.error }, body.status);
     try {
@@ -6514,18 +6517,68 @@ function encodeMetadata(options) {
 function finalizedEnvelope() {
   return envelope({ v: 2, kind: "finalized", nonce: crypto.randomUUID() });
 }
-function inputStream(input) {
-  if (input instanceof ReadableStream)
-    return input;
-  const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input instanceof Uint8Array ? input : new Uint8Array(input);
+function byteStream(bytes) {
   return new ReadableStream({
     start(controller) {
-      controller.enqueue(bytes);
+      if (bytes.length)
+        controller.enqueue(bytes);
       controller.close();
     }
   });
 }
-function prepend(header, input) {
+async function sizedInput(input) {
+  if (!(input instanceof ReadableStream)) {
+    const bytes = typeof input === "string" ? new TextEncoder().encode(input) : new Uint8Array(input);
+    return { stream: byteStream(bytes), size: bytes.byteLength };
+  }
+  const known = streamLengths.get(input);
+  if (known !== undefined)
+    return { stream: input, size: known };
+  const pages = [];
+  const pageSize = 64 * 1024;
+  let size = 0;
+  const reader = input.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done)
+        break;
+      if (!(value instanceof Uint8Array))
+        throw new TypeError("invalid chunk");
+      if (size + value.length > MAX_STORED_OBJECT_BYTES)
+        throw new RequestBodyTooLargeError;
+      for (let start = 0;start < value.length; ) {
+        const offset = size % pageSize;
+        if (!offset)
+          pages.push(new Uint8Array(pageSize));
+        const count = Math.min(pageSize - offset, value.length - start);
+        pages[pages.length - 1].set(value.subarray(start, start + count), offset);
+        start += count;
+        size += count;
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {
+      return;
+    });
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  let index = 0;
+  return {
+    size,
+    stream: new ReadableStream({
+      pull(controller) {
+        if (index >= pages.length)
+          return controller.close();
+        const remaining = size - index * pageSize;
+        controller.enqueue(pages[index++].subarray(0, remaining));
+      }
+    })
+  };
+}
+function prepend(header, input, remaining) {
   const reader = input.getReader();
   let first = true;
   return new ReadableStream({
@@ -6536,10 +6589,20 @@ function prepend(header, input) {
         return;
       }
       const { done, value } = await reader.read();
-      if (done)
+      if (done) {
+        if (remaining !== 0)
+          throw new ObjectBucketFormatError;
         controller.close();
-      else
-        controller.enqueue(value);
+        return;
+      }
+      remaining -= value.byteLength;
+      if (remaining < 0) {
+        await reader.cancel().catch(() => {
+          return;
+        });
+        throw new ObjectBucketFormatError;
+      }
+      controller.enqueue(value);
     },
     cancel(reason) {
       return reader.cancel(reason);
@@ -6657,6 +6720,7 @@ function createObjectBucketAdapter(binding) {
     return { raw, decoded: await decode(raw.body, raw.size) };
   }
   return {
+    acceptsUnknownLength: true,
     async head(key) {
       const item = await read(key);
       if (!item)
@@ -6675,6 +6739,7 @@ function createObjectBucketAdapter(binding) {
         await body.cancel();
         return null;
       }
+      streamLengths.set(body, size);
       return {
         ...await r2Object(key, item.raw.etag, metadata, size),
         body,
@@ -6705,8 +6770,16 @@ function createObjectBucketAdapter(binding) {
         }
       }
       try {
-        const result = await binding.put(key, prepend(header, inputStream(value)), onlyIf);
-        if (result.size < header.length)
+        const { stream, size } = await sizedInput(value);
+        const contentLength = header.byteLength + size;
+        const payload = prepend(header, stream, size);
+        const result = await binding.put(key, payload, { ...onlyIf, contentLength }).finally(async () => {
+          if (!payload.locked)
+            await payload.cancel().catch(() => {
+              return;
+            });
+        });
+        if (result.size !== contentLength)
           throw new ObjectBucketFormatError;
         const metadata = validateMetadata(JSON.parse(new TextDecoder().decode(header.slice(PREFIX))));
         if (metadata.kind !== "live")
@@ -6732,7 +6805,8 @@ function createObjectBucketAdapter(binding) {
         markers.delete(key);
         try {
           const finalized = finalizedEnvelope();
-          const receipt = await binding.put(key, inputStream(finalized), {
+          const receipt = await binding.put(key, byteStream(finalized), {
+            contentLength: finalized.byteLength,
             ifMatch: marker
           });
           if (receipt.size !== finalized.length)
