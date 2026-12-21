@@ -2,6 +2,11 @@
  * Mount only on a new empty bucket: body and metadata share one CAS revision.
  * Logical deletion retains a CAS-fenced finalized placeholder until reuse.
  */
+import {
+  MAX_STORED_OBJECT_BYTES,
+  RequestBodyTooLargeError,
+  streamLengths,
+} from "./http-body.ts";
 import type { R2Bucket, R2Object, R2PutOptions } from "./types.ts";
 
 export interface ObjectBucketBinding {
@@ -16,7 +21,8 @@ export interface ObjectBucketBinding {
   put(
     key: string,
     body: ReadableStream<Uint8Array>,
-    options?: {
+    options: {
+      contentLength: number;
       ifMatch?: string;
       ifNoneMatch?: "*";
     },
@@ -174,28 +180,74 @@ function finalizedEnvelope(): Uint8Array {
   return envelope({ v: 2, kind: "finalized", nonce: crypto.randomUUID() });
 }
 
-function inputStream(
-  input: ArrayBuffer | ReadableStream | string | Uint8Array,
-): ReadableStream<Uint8Array> {
-  if (input instanceof ReadableStream)
-    return input as ReadableStream<Uint8Array>;
-  const bytes =
-    typeof input === "string"
-      ? new TextEncoder().encode(input)
-      : input instanceof Uint8Array
-        ? input
-        : new Uint8Array(input);
+function byteStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(bytes);
+      if (bytes.length) controller.enqueue(bytes);
       controller.close();
     },
   });
 }
 
+async function sizedInput(input: ArrayBuffer | ReadableStream | string) {
+  if (!(input instanceof ReadableStream)) {
+    const bytes =
+      typeof input === "string"
+        ? new TextEncoder().encode(input)
+        : new Uint8Array(input);
+    return { stream: byteStream(bytes), size: bytes.byteLength };
+  }
+  const known = streamLengths.get(input);
+  if (known !== undefined) return { stream: input, size: known };
+
+  // A chunked request must reach EOF before the Host can accept it. Repack
+  // tiny chunks into pages and replay them without a second full-size copy.
+  const pages: Uint8Array[] = [];
+  const pageSize = 64 * 1024;
+  let size = 0;
+  const reader = input.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) throw new TypeError("invalid chunk");
+      if (size + value.length > MAX_STORED_OBJECT_BYTES)
+        throw new RequestBodyTooLargeError();
+      for (let start = 0; start < value.length;) {
+        const offset = size % pageSize;
+        if (!offset) pages.push(new Uint8Array(pageSize));
+        const count = Math.min(pageSize - offset, value.length - start);
+        pages[pages.length - 1].set(
+          value.subarray(start, start + count),
+          offset,
+        );
+        start += count;
+        size += count;
+      }
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined);
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  let index = 0;
+  return {
+    size,
+    stream: new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index >= pages.length) return controller.close();
+        const remaining = size - index * pageSize;
+        controller.enqueue(pages[index++].subarray(0, remaining));
+      },
+    }),
+  };
+}
+
 function prepend(
   header: Uint8Array,
   input: ReadableStream<Uint8Array>,
+  remaining: number,
 ): ReadableStream<Uint8Array> {
   const reader = input.getReader();
   let first = true;
@@ -208,8 +260,17 @@ function prepend(
           return;
         }
         const { done, value } = await reader.read();
-        if (done) controller.close();
-        else controller.enqueue(value);
+        if (done) {
+          if (remaining !== 0) throw new ObjectBucketFormatError();
+          controller.close();
+          return;
+        }
+        remaining -= value.byteLength;
+        if (remaining < 0) {
+          await reader.cancel().catch(() => undefined);
+          throw new ObjectBucketFormatError();
+        }
+        controller.enqueue(value);
       },
       cancel(reason) {
         return reader.cancel(reason);
@@ -372,6 +433,7 @@ export function createObjectBucketAdapter(
     return { raw, decoded: await decode(raw.body, raw.size) };
   }
   return {
+    acceptsUnknownLength: true,
     async head(key) {
       const item = await read(key);
       if (!item) return null;
@@ -392,6 +454,7 @@ export function createObjectBucketAdapter(
         await body.cancel();
         return null;
       }
+      streamLengths.set(body, size);
       return {
         ...(await r2Object(key, item.raw.etag, metadata, size)),
         body,
@@ -423,12 +486,15 @@ export function createObjectBucketAdapter(
         }
       }
       try {
-        const result = await binding.put(
-          key,
-          prepend(header, inputStream(value)),
-          onlyIf,
-        );
-        if (result.size < header.length) throw new ObjectBucketFormatError();
+        const { stream, size } = await sizedInput(value);
+        const contentLength = header.byteLength + size;
+        const payload = prepend(header, stream, size);
+        const result = await binding
+          .put(key, payload, { ...onlyIf, contentLength })
+          .finally(async () => {
+            if (!payload.locked) await payload.cancel().catch(() => undefined);
+          });
+        if (result.size !== contentLength) throw new ObjectBucketFormatError();
         const metadata = validateMetadata(
           JSON.parse(new TextDecoder().decode(header.slice(PREFIX))),
         );
@@ -459,7 +525,8 @@ export function createObjectBucketAdapter(
         // must also leave a newer pending deletion for its own caller.
         try {
           const finalized = finalizedEnvelope();
-          const receipt = await binding.put(key, inputStream(finalized), {
+          const receipt = await binding.put(key, byteStream(finalized), {
+            contentLength: finalized.byteLength,
             ifMatch: marker,
           });
           if (receipt.size !== finalized.length)

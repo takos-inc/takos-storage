@@ -271,7 +271,11 @@ async function fetchHandler(
     });
     if ("response" in precondition) return precondition.response;
     const contentType = storedContentType(request.headers.get("content-type"));
-    const body = await boundedRequestBody(request);
+    const body = await boundedRequestBody(
+      request,
+      undefined,
+      env.BUCKET.acceptsUnknownLength,
+    );
     if (!body.ok) return json({ error: body.error }, body.status);
     try {
       const object = await env.BUCKET.put(physicalKey, body.body, {
