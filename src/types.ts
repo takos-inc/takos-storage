@@ -50,6 +50,8 @@ export interface R2ListOptions {
 }
 
 export interface R2Bucket {
+  /** Adapter can measure bounded streams before submitting to the Host. */
+  acceptsUnknownLength?: boolean;
   head(key: string): Promise<R2Object | null>;
   get(key: string): Promise<R2ObjectBody | null>;
   put(

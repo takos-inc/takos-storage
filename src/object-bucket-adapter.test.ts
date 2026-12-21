@@ -67,12 +67,15 @@ class StrictBucket implements ObjectBucketBinding {
   async put(
     key: string,
     body: ReadableStream<Uint8Array>,
-    options?: { ifMatch?: string; ifNoneMatch?: "*" },
+    options: { contentLength: number; ifMatch?: string; ifNoneMatch?: "*" },
   ) {
     expect(Object.keys(options ?? {}).sort()).toEqual(
-      options?.ifMatch ? ["ifMatch"] : ["ifNoneMatch"],
+      options?.ifMatch
+        ? ["contentLength", "ifMatch"]
+        : ["contentLength", "ifNoneMatch"],
     );
     const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+    expect(options.contentLength).toBe(bytes.byteLength);
     await this.beforePut?.(key, bytes, options);
     if (this.failFinalize && isFinalized(bytes))
       throw failure("backend_unavailable");
@@ -158,6 +161,54 @@ async function list(bucket: StrictBucket, suffix = "") {
 }
 
 describe("fresh ObjectBucket Storage Worker", () => {
+  test("Drive sends physical lengths for empty folders and UTF-8 uploads", async () => {
+    const bucket = new StrictBucket();
+    const headers = { "if-none-match": "*" };
+    const root = "/api/drive/file/";
+    const folder = await call(bucket, "PUT", root + "docs%2F", "", headers);
+    expect(folder.status).toBe(201);
+    const file = await call(bucket, "PUT", root + "docs%2Fa", "猫", {
+      ...headers,
+      "content-length": "3",
+    });
+    expect(file.status).toBe(201);
+    expect((await list(bucket)).files).toMatchObject([
+      { path: "docs/", size: 0 },
+      { path: "docs/a", size: 3 },
+    ]);
+  });
+
+  test("unknown-length input spans pages and stops on overflow", async () => {
+    const bucket = new StrictBucket();
+    const adapter = createObjectBucketAdapter(bucket);
+    const options = { onlyIf: { etagDoesNotMatch: "*" } };
+    const bytes = new Uint8Array(65537).fill(42);
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 1));
+        controller.enqueue(bytes.subarray(1));
+        controller.close();
+      },
+    });
+    await adapter.put("drive/pages", stream, options);
+    const read = await adapter.get("drive/pages");
+    expect(new Uint8Array(await read!.arrayBuffer())).toEqual(bytes);
+    let cancelled = false;
+    const oversized = new ReadableStream({
+      pull(controller) {
+        controller.enqueue(bytes);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(
+      adapter.put("drive/overflow", oversized, options),
+    ).rejects.toThrow("request body exceeds");
+    expect(cancelled).toBe(true);
+    expect(bucket.writes).toBe(1);
+  });
+
   test("real Drive create, read, list, opaque CAS update and delete", async () => {
     const bucket = new StrictBucket();
     const path = "/api/drive/file/hello.txt";
