@@ -6770,6 +6770,9 @@ function createObjectBucketAdapter(binding) {
         }
       }
       try {
+        const metadata = validateMetadata(JSON.parse(new TextDecoder().decode(header.slice(PREFIX))));
+        if (metadata.kind !== "live")
+          throw new ObjectBucketFormatError;
         const { stream, size } = await sizedInput(value);
         const contentLength = header.byteLength + size;
         const payload = prepend(header, stream, size);
@@ -6781,15 +6784,12 @@ function createObjectBucketAdapter(binding) {
         });
         if (result.size !== contentLength)
           throw new ObjectBucketFormatError;
-        const metadata = validateMetadata(JSON.parse(new TextDecoder().decode(header.slice(PREFIX))));
-        if (metadata.kind !== "live")
-          throw new ObjectBucketFormatError;
         if (metadata.customMetadata?.["takos-storage-deleting"] === "1") {
           markers.set(key, result.etag);
         } else {
           markers.delete(key);
         }
-        return r2Object(key, result.etag, metadata, result.size - header.length);
+        return r2Object(key, result.etag, metadata, size);
       } catch (error) {
         if (isPrecondition(error))
           return null;
@@ -6805,11 +6805,12 @@ function createObjectBucketAdapter(binding) {
         markers.delete(key);
         try {
           const finalized = finalizedEnvelope();
+          const contentLength = finalized.byteLength;
           const receipt = await binding.put(key, byteStream(finalized), {
-            contentLength: finalized.byteLength,
+            contentLength,
             ifMatch: marker
           });
-          if (receipt.size !== finalized.length)
+          if (receipt.size !== contentLength)
             throw new ObjectBucketFormatError;
         } catch (error) {
           if (isPrecondition(error))
