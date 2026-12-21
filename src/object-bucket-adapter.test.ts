@@ -74,7 +74,18 @@ class StrictBucket implements ObjectBucketBinding {
         ? ["contentLength", "ifMatch"]
         : ["contentLength", "ifNoneMatch"],
     );
-    const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+    // Reproduce workerd RPC ownership transfer, including the envelope
+    // header and the deletion marker, before the receipt reaches Storage.
+    const transferred = body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          controller.enqueue(
+            structuredClone(chunk, { transfer: [chunk.buffer] }),
+          );
+        },
+      }),
+    );
+    const bytes = new Uint8Array(await new Response(transferred).arrayBuffer());
     expect(options.contentLength).toBe(bytes.byteLength);
     await this.beforePut?.(key, bytes, options);
     if (this.failFinalize && isFinalized(bytes))
