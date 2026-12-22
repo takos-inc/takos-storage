@@ -114,6 +114,27 @@ function validRelativePrefix(storagePrefix: string, value: string): boolean {
   );
 }
 
+// The Edge Host routes the assigned HTTPS endpoint to this Worker. Accounts
+// registers that same endpoint after Apply and accepts only its exact callback.
+// Never infer an issuer, a client, or a public origin from forwarding headers.
+function endpointOrigin(request: Request, env: Env): string | undefined {
+  if (
+    env.APP_ORIGIN_SOURCE !== "worker_endpoint" ||
+    env.APP_URL !== undefined ||
+    env.OIDC_REDIRECT_URI !== undefined ||
+    env.OIDC_CLIENT_SECRET !== undefined ||
+    !env.APP_CAPSULE_ID?.trim() ||
+    !env.OIDC_OWNER_SUB?.trim()
+  ) {
+    return undefined;
+  }
+  const url = new URL(request.url);
+  if (url.protocol !== "https:" || url.username || url.password || url.port) {
+    return undefined;
+  }
+  return url.origin;
+}
+
 export type InterfaceUserInfoFetch = (
   input: RequestInfo | URL,
   init?: RequestInit,
@@ -141,16 +162,21 @@ async function fetchHandler(
     return html(storageConsoleHtml());
   }
 
+  const derivedOrigin = endpointOrigin(request, env);
+  const effectiveEnv: Env = derivedOrigin
+    ? { ...env, APP_URL: derivedOrigin }
+    : env;
+
   const mcpResponse = await handleMcpRoute(
     request,
-    env,
+    effectiveEnv,
     interfaceUserInfoFetch,
   );
   if (mcpResponse) return mcpResponse;
 
-  const authResponse = await handleAuthRoute(request, env);
+  const authResponse = await handleAuthRoute(request, effectiveEnv);
   if (authResponse) return authResponse;
-  const driveResponse = await handleDriveRoute(request, env);
+  const driveResponse = await handleDriveRoute(request, effectiveEnv);
   if (driveResponse) return driveResponse;
 
   const isListPath = url.pathname === "/o" || url.pathname === "/o/";
@@ -164,13 +190,13 @@ async function fetchHandler(
     : (OBJECT_PERMISSION_BY_METHOD[request.method] ?? null);
   if (!expectedPermission) return json({ error: "method_not_allowed" }, 405);
 
-  const audience = interfaceResourceUri(env, "/o", request.url);
+  const audience = interfaceResourceUri(effectiveEnv, "/o", request.url);
   if (
     !hasValidInterfaceOAuthConfiguration({
-      issuerUrl: env.OIDC_ISSUER_URL,
+      issuerUrl: effectiveEnv.OIDC_ISSUER_URL,
       audience,
-      workspaceId: env.APP_WORKSPACE_ID,
-      capsuleId: env.APP_CAPSULE_ID,
+      workspaceId: effectiveEnv.APP_WORKSPACE_ID,
+      capsuleId: effectiveEnv.APP_CAPSULE_ID,
     })
   ) {
     return json({ error: "interface_oauth_unconfigured" }, 503);
@@ -185,10 +211,10 @@ async function fetchHandler(
     bearer[1],
     expectedPermission,
     {
-      issuerUrl: env.OIDC_ISSUER_URL,
+      issuerUrl: effectiveEnv.OIDC_ISSUER_URL,
       expectedAudience: audience,
-      expectedWorkspaceId: env.APP_WORKSPACE_ID,
-      expectedCapsuleId: env.APP_CAPSULE_ID,
+      expectedWorkspaceId: effectiveEnv.APP_WORKSPACE_ID,
+      expectedCapsuleId: effectiveEnv.APP_CAPSULE_ID,
       allowAppShared: true,
       ...(interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}),
     },
@@ -271,11 +297,7 @@ async function fetchHandler(
     });
     if ("response" in precondition) return precondition.response;
     const contentType = storedContentType(request.headers.get("content-type"));
-    const body = await boundedRequestBody(
-      request,
-      undefined,
-      env.BUCKET.acceptsUnknownLength,
-    );
+    const body = await boundedRequestBody(request);
     if (!body.ok) return json({ error: body.error }, body.status);
     try {
       const object = await env.BUCKET.put(physicalKey, body.body, {

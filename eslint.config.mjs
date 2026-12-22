@@ -6,7 +6,7 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
-      "deploy/takoform-edge-v1/artifacts/**",
+      "deploy/takoform-edge-v2/artifacts/**",
       ".bun-cache/**",
       ".terraform/**",
     ],

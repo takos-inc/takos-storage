@@ -11,7 +11,7 @@ variable "project_name" {
 }
 
 variable "app_url" {
-  description = "Optional explicit canonical HTTPS origin (no trailing slash). Leave empty to derive origin from the assigned WorkerEndpoint."
+  description = "Optional explicit canonical HTTPS origin (no trailing slash). Leave empty to derive origin from the assigned Edge Worker endpoint."
   type        = string
   default     = ""
   nullable    = false
@@ -23,9 +23,9 @@ variable "app_url" {
 }
 
 variable "worker_manifest_url" {
-  description = "Public HTTPS URL of the WorkerBundle/1.0.0 JSON manifest (direct HTTP 200, zero redirects, identity encoding)."
+  description = "Public HTTPS URL of the Worker/2.0.0 code JSON manifest (direct HTTP 200, zero redirects, identity encoding)."
   type        = string
-  default     = "https://raw.githubusercontent.com/takos-inc/takos-storage/4292c238d45edf811c7fd489eb3fb55719d03550/deploy/takoform-edge-v1/artifacts/worker-manifest.json"
+  default     = "https://raw.githubusercontent.com/takos-inc/takos-storage/main/deploy/takoform-edge-v2/artifacts/worker-manifest.json"
   nullable    = false
 
   validation {
@@ -40,9 +40,9 @@ variable "worker_manifest_url" {
 }
 
 variable "worker_manifest_sha256" {
-  description = "Lowercase 64-hex SHA-256 digest of the WorkerBundle/1.0.0 JSON manifest bytes."
+  description = "Lowercase 64-hex SHA-256 digest of the Worker/2.0.0 code JSON manifest bytes."
   type        = string
-  default     = "dfe892c5c51aa7cd38992547dcb023cc8dbc1dac8594b4cdaf7e0d315e7e6cd7"
+  default     = "b02145bf4a8dc94a024bc61e10109f38bfe4660b36180ada457ff3460467bcd2"
   nullable    = false
 
   validation {
@@ -155,7 +155,7 @@ variable "allow_unauthenticated_drive" {
 }
 
 variable "private_inputs_version" {
-  description = "Opaque rotation marker bound to edge_worker_version.private_inputs_wo_version. Bump whenever rotating any write-only secret."
+  description = "Opaque rotation marker bound to edge_worker.private_inputs_wo_version. Bump whenever rotating any write-only secret."
   type        = string
   default     = "1"
   nullable    = false

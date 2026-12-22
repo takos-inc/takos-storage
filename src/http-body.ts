@@ -2,9 +2,6 @@
 
 export const MAX_STORED_OBJECT_BYTES = 50 * 1024 * 1024;
 
-// Keep known sizes alongside streams without sending extra options to native R2.
-export const streamLengths = new WeakMap<ReadableStream, number>();
-
 const CONTENT_TYPE_PATTERN =
   /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\/[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:[ \t]*;[\x20-\x7e]*)?$/u;
 
@@ -43,14 +40,13 @@ export type BoundedRequestBody =
  * byte so chunked requests cannot bypass the same limit. A stream error aborts
  * R2.put rather than publishing a partial object. Native R2 requires a known
  * body length: declared uploads keep streaming through FixedLengthStream;
- * headerless uploads are collected behind the same byte limit here or by
- * an adapter that supports unknown lengths. Callers dispose the pipeline even when R2 refuses a precondition
- * without consuming it.
+ * headerless uploads are collected behind the same byte limit here. Callers
+ * dispose the pipeline even when R2 refuses a precondition without consuming
+ * it.
  */
 export async function boundedRequestBody(
   request: Request,
   maximumBytes = MAX_STORED_OBJECT_BYTES,
-  acceptsUnknownLength = false,
 ): Promise<BoundedRequestBody> {
   const rawLength = request.headers.get("content-length");
   let declaredLength: number | undefined;
@@ -69,7 +65,7 @@ export async function boundedRequestBody(
   }
 
   if (!request.body) return { ok: true, body: "", dispose: async () => {} };
-  if (declaredLength === undefined && !acceptsUnknownLength) {
+  if (declaredLength === undefined) {
     return readBoundedBuffer(request.body, maximumBytes);
   }
   let received = 0;
@@ -95,7 +91,6 @@ export async function boundedRequestBody(
     FixedLength && declaredLength !== undefined
       ? limited.pipeThrough(new FixedLength(declaredLength))
       : limited;
-  if (declaredLength !== undefined) streamLengths.set(body, declaredLength);
   return {
     ok: true,
     body,

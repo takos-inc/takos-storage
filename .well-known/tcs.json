@@ -1,7 +1,7 @@
 {
   "schemaVersion": "tcs.repo/v1",
   "id": "takos-storage",
-  "modulePath": "deploy/takoform-edge-v1",
+  "modulePath": "deploy/takoform-edge-v2",
   "kind": "storage",
   "surface": "service",
   "provider": "edge",

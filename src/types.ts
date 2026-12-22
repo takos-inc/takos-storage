@@ -50,8 +50,6 @@ export interface R2ListOptions {
 }
 
 export interface R2Bucket {
-  /** Adapter can measure bounded streams before submitting to the Host. */
-  acceptsUnknownLength?: boolean;
   head(key: string): Promise<R2Object | null>;
   get(key: string): Promise<R2ObjectBody | null>;
   put(
@@ -70,6 +68,8 @@ export interface Env {
   PUBLISHED_MCP_AUTH_TOKEN?: string;
   /** Public URL of this service, when known. */
   APP_URL?: string;
+  /** Set only on the public PKCE Edge Worker installation without an explicit APP_URL. */
+  APP_ORIGIN_SOURCE?: "worker_endpoint";
 
   // ---- Workspace drive (user-facing) auth ----
   /**

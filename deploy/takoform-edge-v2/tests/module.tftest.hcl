@@ -1,8 +1,8 @@
 mock_provider "edge" {
-  mock_resource "edge_worker_endpoint" {
+  mock_resource "edge_worker" {
     defaults = {
-      hostname = "v1-mockstorage.apps.takoserver.com"
-      url      = "https://v1-mockstorage.apps.takoserver.com/"
+      hostname = "v2-mockstorage.apps.takoserver.com"
+      url      = "https://v2-mockstorage.apps.takoserver.com/"
     }
   }
 }
@@ -17,11 +17,11 @@ mock_provider "random" {
 
 variables {
   project_name           = "demo-storage"
-  worker_manifest_url    = "https://artifacts.takos.jp/takos-storage/v0.3.0/worker-manifest.json"
+  worker_manifest_url    = "https://artifacts.takos.jp/takos-storage/v0.4.0/worker-manifest.json"
   worker_manifest_sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
 
-run "oidc_install_provisions_bucket_and_endpoint" {
+run "oidc_install_provisions_bucket_and_worker" {
   command = apply
 
   variables {
@@ -32,8 +32,8 @@ run "oidc_install_provisions_bucket_and_endpoint" {
   }
 
   assert {
-    condition     = edge_module_worker.worker.name == "demo-storage"
-    error_message = "ModuleWorker name must match project_name."
+    condition     = edge_worker.worker.name == "demo-storage"
+    error_message = "Worker name must match project_name."
   }
 
   assert {
@@ -47,37 +47,36 @@ run "oidc_install_provisions_bucket_and_endpoint" {
   }
 
   assert {
-    condition     = toset(edge_worker_version.worker.spec.required_sensitive_vars) == toset(["APP_SESSION_SECRET"])
+    condition     = toset(edge_worker.worker.spec.required_secrets) == toset(["APP_SESSION_SECRET"])
     error_message = "OIDC install without MCP bearer must require only APP_SESSION_SECRET."
   }
 
   assert {
     condition = (
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_CAPSULE_ID == "cap_storage_demo" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).OIDC_ISSUER_URL == "https://accounts.takos.jp" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).OIDC_CLIENT_ID == "storage-public-client" &&
-      jsondecode(edge_worker_version.worker.spec.vars_json).APP_ORIGIN_SOURCE == "worker_endpoint" &&
-      !contains(keys(jsondecode(edge_worker_version.worker.spec.vars_json)), "APP_URL")
+      edge_worker.worker.spec.compatibility_date == "2026-04-01" &&
+      toset(edge_worker.worker.spec.compatibility_flags) == toset(["global_fetch_strictly_public"]) &&
+      edge_worker.worker.spec.vars["APP_CAPSULE_ID"] == "cap_storage_demo" &&
+      edge_worker.worker.spec.vars["OIDC_ISSUER_URL"] == "https://accounts.takos.jp" &&
+      edge_worker.worker.spec.vars["OIDC_CLIENT_ID"] == "storage-public-client" &&
+      edge_worker.worker.spec.vars["APP_ORIGIN_SOURCE"] == "worker_endpoint" &&
+      !contains(keys(edge_worker.worker.spec.vars), "APP_URL")
     )
-    error_message = "OIDC vars and APP_CAPSULE_ID must be wired while APP_URL stays omitted when var.app_url is empty."
+    error_message = "OIDC vars, compatibility settings, and APP_CAPSULE_ID must be wired while APP_URL stays omitted when var.app_url is empty."
   }
 
   assert {
     condition = (
-      length(output.edge_resource_ids) == 6 &&
-      one(edge_worker_version.worker.spec.bucket_bindings).name == "BUCKET" &&
-      one(edge_worker_version.worker.spec.bucket_bindings).resource.resource_uid == edge_object_bucket.objects.id &&
-      one(edge_worker_deployment.worker.spec.versions).worker_version.resource_uid == edge_worker_version.worker.id &&
-      one(edge_worker_deployment.worker.spec.versions).weight == 10000 &&
-      output.launch_url == "https://v1-mockstorage.apps.takoserver.com/" &&
-      output.api_url == "https://v1-mockstorage.apps.takoserver.com/o" &&
-      output.mcp_url == "https://v1-mockstorage.apps.takoserver.com/mcp"
+      length(output.edge_resource_ids) == 2 &&
+      edge_worker.worker.spec.bindings.buckets["BUCKET"].resource_uid == edge_object_bucket.objects.id &&
+      output.launch_url == "https://v2-mockstorage.apps.takoserver.com/" &&
+      output.api_url == "https://v2-mockstorage.apps.takoserver.com/o" &&
+      output.mcp_url == "https://v2-mockstorage.apps.takoserver.com/mcp"
     )
-    error_message = "All 6 Edge 1.0.0 resources and outputs must wire Host-assigned IDs cleanly."
+    error_message = "Both Edge 2.0.0 resources and outputs must wire Host-assigned IDs cleanly."
   }
 }
 
-run "explicit_secrets_keep_random_state_empty_and_rotate_version_name" {
+run "explicit_secrets_keep_random_state_empty_and_track_wo_version" {
   command = plan
 
   variables {
@@ -96,13 +95,17 @@ run "explicit_secrets_keep_random_state_empty_and_rotate_version_name" {
   }
 
   assert {
-    condition     = toset(edge_worker_version.worker.spec.required_sensitive_vars) == toset(["APP_SESSION_SECRET", "PUBLISHED_MCP_AUTH_TOKEN"])
-    error_message = "Explicit MCP token must be declared in required_sensitive_vars."
+    condition     = toset(edge_worker.worker.spec.required_secrets) == toset(["APP_SESSION_SECRET", "PUBLISHED_MCP_AUTH_TOKEN"])
+    error_message = "Explicit MCP token must be declared in required_secrets."
   }
 
   assert {
-    condition     = edge_worker_version.worker.private_inputs_wo_version == "2" && length(edge_worker_version.worker.name) <= 128
-    error_message = "private_inputs_wo_version must track private_inputs_version and stay within 128 chars."
+    condition = (
+      edge_worker.worker.private_inputs_wo_version == "2" &&
+      edge_worker.worker.spec.vars["APP_URL"] == "https://storage.takos.jp" &&
+      !contains(keys(edge_worker.worker.spec.vars), "APP_ORIGIN_SOURCE")
+    )
+    error_message = "private_inputs_wo_version must track private_inputs_version and explicit app_url must disable APP_ORIGIN_SOURCE."
   }
 }
 
@@ -110,7 +113,7 @@ run "rejects_install_without_drive_auth_or_explicit_anonymous_opt_in" {
   command = plan
 
   expect_failures = [
-    edge_worker_version.worker,
+    edge_worker.worker,
   ]
 }
 
@@ -139,6 +142,6 @@ run "rejects_mismatched_redirect_uri" {
   }
 
   expect_failures = [
-    edge_worker_version.worker,
+    edge_worker.worker,
   ]
 }
