@@ -189,7 +189,9 @@ function byteStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
   });
 }
 
-async function sizedInput(input: ArrayBuffer | ReadableStream | string) {
+async function sizedInput(
+  input: ArrayBuffer | ReadableStream<unknown> | string,
+): Promise<{ stream: ReadableStream<Uint8Array>; size: number }> {
   if (!(input instanceof ReadableStream)) {
     const bytes =
       typeof input === "string"
@@ -198,7 +200,8 @@ async function sizedInput(input: ArrayBuffer | ReadableStream | string) {
     return { stream: byteStream(bytes), size: bytes.byteLength };
   }
   const known = streamLengths.get(input);
-  if (known !== undefined) return { stream: input, size: known };
+  if (known !== undefined)
+    return { stream: input as ReadableStream<Uint8Array>, size: known };
 
   // A chunked request must reach EOF before the Host can accept it. Repack
   // tiny chunks into pages and replay them without a second full-size copy.
