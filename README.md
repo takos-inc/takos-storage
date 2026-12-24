@@ -8,24 +8,24 @@ Repository: <https://github.com/takos-inc/takos-storage>
 
 | Target                           | Path                                                                             | Notes                                                                                               |
 | -------------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Takosumi v2.6 / Takoform Edge v1 | [`deploy/takoform-edge-v1/`](deploy/takoform-edge-v1/README.md)                  | 1-tap install (`takos-inc/edge` `1.0.1`), `edge_object_bucket`, pinned `v0.3.1` WorkerBundle        |
+| Takosumi v2.6 / Takoform Edge v2 | [`deploy/takoform-edge-v2/`](deploy/takoform-edge-v2/README.md)                  | 1-tap install (`takos-inc/edge` `~> 2.0`), native `edge_object_bucket` + `edge_worker`              |
 | Local development                | `bun run dev`                                                                    | Bun server with filesystem-backed R2 adapter (`.data/takos-storage`)                                |
 | Docker Compose                   | [`deploy/docker/`](deploy/docker/)                                               | Self-hosted container with persistent `/data` volume                                                |
 | Cloudflare Direct (OpenTofu)     | [`deploy/cloudflare/`](deploy/cloudflare/README.md) or root [`main.tf`](main.tf) | `cloudflare/cloudflare` `5.19.1` Worker + R2 + workers.dev or Custom Domain                         |
 | Cloudflare Direct (Wrangler)     | [`wrangler.toml`](wrangler.toml)                                                 | Direct Cloudflare Worker + R2 deploy via `wrangler`                                                 |
 | Legacy Takoform module           | [`deploy/takoform/`](deploy/takoform/README.md)                                  | Portable source-built module referenced by [`.well-known/takosumi.json`](.well-known/takosumi.json) |
 
-### 1. Takosumi v2.6 1-Tap Install / Takoform Edge v1 (Recommended)
+### 1. Takosumi v2.6 1-Tap Install / Takoform Edge v2 (Recommended)
 
-Install directly into Takosumi using the canonical repository URL and Edge v1 module path (matching [`.well-known/tcs.json`](.well-known/tcs.json)):
+Install directly into Takosumi using the canonical repository URL and Edge v2 module path (matching [`.well-known/tcs.json`](.well-known/tcs.json)):
 
 ```text
-https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos-storage.git&path=deploy%2Ftakoform-edge-v1
+https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos-storage.git&path=deploy%2Ftakoform-edge-v2
 ```
 
-`deploy/takoform-edge-v1/variables.tf` pins the immutable `v0.3.1` `WorkerBundle/1.0.0` manifest by commit SHA and SHA-256 digest and provisions `edge_module_worker`, `edge_object_bucket` (`BUCKET`), `edge_worker_bundle`, `edge_worker_version`, `edge_worker_deployment`, and `edge_worker_endpoint`.
+`deploy/takoform-edge-v2/variables.tf` pins the `Worker/2.0.0` ES module manifest by SHA-256 digest and provisions two Edge 2.0.0 resources: `edge_object_bucket` (`BUCKET`, native R2Bucket-aligned binding) and `edge_worker` (in-place atomic blue/green updates with write-only secrets).
 
-For CLI deployment on Takoserver or any Takoform v1 Host implementing Edge Forms `1.0.0`:
+For CLI deployment on Takoserver or any Takoform v1 Host implementing Edge Forms `2.0.0`:
 
 ```bash
 export TAKOFORM_ENDPOINT="https://api.takoserver.com"
@@ -37,11 +37,11 @@ export TF_VAR_takosumi_accounts_client_id="<oidc-client-id>"
 # Optional: pass explicit app_session_secret for zero-secret OpenTofu state
 export TF_VAR_app_session_secret="$(openssl rand -hex 32)"
 
-tofu -chdir=deploy/takoform-edge-v1 init
-tofu -chdir=deploy/takoform-edge-v1 apply
+tofu -chdir=deploy/takoform-edge-v2 init
+tofu -chdir=deploy/takoform-edge-v2 apply
 ```
 
-See [`deploy/takoform-edge-v1/README.md`](deploy/takoform-edge-v1/README.md) for custom manifest overrides and write-only secret rotation.
+See [`deploy/takoform-edge-v2/README.md`](deploy/takoform-edge-v2/README.md) for custom manifest overrides and write-only secret rotation.
 
 ### 2. Local Development
 
@@ -171,5 +171,5 @@ docker compose -f deploy/docker/compose.yml config
 
 ## Security & License
 
-- **Security**: Browser Drive, `/o`, and `/mcp` surfaces fail closed (`503`) when authentication is misconfigured, downloaded objects are isolated with `Content-Disposition: attachment` and sandbox CSP, and Edge v1 delivers secrets via write-only `private_inputs_wo`. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
+- **Security**: Browser Drive, `/o`, and `/mcp` surfaces fail closed (`503`) when authentication is misconfigured, downloaded objects are isolated with `Content-Disposition: attachment` and sandbox CSP, and Edge v2 delivers secrets via write-only `private_inputs_wo`. See [`SECURITY.md`](SECURITY.md) for vulnerability reporting.
 - **License**: AGPL-3.0-only. See [`LICENSE`](LICENSE).

@@ -40,9 +40,9 @@ export type BoundedRequestBody =
  * byte so chunked requests cannot bypass the same limit. A stream error aborts
  * R2.put rather than publishing a partial object. Native R2 requires a known
  * body length: declared uploads keep streaming through FixedLengthStream;
- * headerless uploads are collected behind the same byte limit before storage
- * is called. Callers dispose the pipeline even when R2 refuses a precondition
- * without consuming it.
+ * headerless uploads are collected behind the same byte limit here. Callers
+ * dispose the pipeline even when R2 refuses a precondition without consuming
+ * it.
  */
 export async function boundedRequestBody(
   request: Request,
@@ -87,9 +87,10 @@ export async function boundedRequestBody(
       ) => ReadableWritablePair<Uint8Array, Uint8Array>;
     }
   ).FixedLengthStream;
-  const body = FixedLength
-    ? limited.pipeThrough(new FixedLength(declaredLength))
-    : limited;
+  const body =
+    FixedLength && declaredLength !== undefined
+      ? limited.pipeThrough(new FixedLength(declaredLength))
+      : limited;
   return {
     ok: true,
     body,

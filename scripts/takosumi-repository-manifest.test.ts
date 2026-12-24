@@ -13,8 +13,8 @@ const moduleSources: Record<string, string> = {
     new URL("deploy/takoform/main.tf", root),
     "utf8",
   ),
-  "deploy/takoform-edge-v1": await readFile(
-    new URL("deploy/takoform-edge-v1/variables.tf", root),
+  "deploy/takoform-edge-v2": await readFile(
+    new URL("deploy/takoform-edge-v2/variables.tf", root),
     "utf8",
   ),
 };
@@ -31,7 +31,7 @@ test("Takos Storage publishes a closed Repository manifest", () => {
   expect(Object.keys(manifest.install.modules)).toEqual([
     ".",
     "deploy/takoform",
-    "deploy/takoform-edge-v1",
+    "deploy/takoform-edge-v2",
   ]);
   for (const option of options.options) {
     expect(manifest.install.modules[option.source.path]).toBeDefined();

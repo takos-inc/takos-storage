@@ -178,7 +178,7 @@ async function boundedRequestBody(request, maximumBytes = MAX_STORED_OBJECT_BYTE
   });
   const limited = request.body.pipeThrough(limiter);
   const FixedLength = globalThis.FixedLengthStream;
-  const body = FixedLength ? limited.pipeThrough(new FixedLength(declaredLength)) : limited;
+  const body = FixedLength && declaredLength !== undefined ? limited.pipeThrough(new FixedLength(declaredLength)) : limited;
   return {
     ok: true,
     body,
@@ -407,6 +407,8 @@ var CATALOGS = {
     clearSearch: "Clear search",
     refresh: "Refresh",
     toggleTheme: "Toggle theme",
+    switchToLightTheme: "Switch to light theme",
+    switchToDarkTheme: "Switch to dark theme",
     switchLang: "Switch language to Japanese",
     breadcrumbLabel: "Breadcrumb",
     close: "Close",
@@ -587,6 +589,8 @@ var CATALOGS = {
     clearSearch: "検索をクリア",
     refresh: "更新",
     toggleTheme: "テーマを切り替え",
+    switchToLightTheme: "ライトテーマに切り替え",
+    switchToDarkTheme: "ダークテーマに切り替え",
     switchLang: "英語に切り替え",
     breadcrumbLabel: "パンくずリスト",
     close: "閉じる",
@@ -1390,7 +1394,7 @@ function storageConsoleHtml() {
       <button type="button" class="text-btn" id="logout" hidden data-i18n="logout">${CATALOGS.en.logout}</button>
       <button id="shortcuts-btn" class="icon-btn" type="button" data-i18n-label="shortcutsTitle" aria-label="${CATALOGS.en.shortcutsTitle}" title="${CATALOGS.en.shortcutsTitle}">${svg(ICON_HELP, 18)}</button>
       <button id="lang-toggle" class="lang-btn" type="button" aria-label="${CATALOGS.en.switchLang}" title="${CATALOGS.en.switchLang}">EN</button>
-      <button id="theme-toggle" class="icon-btn" type="button" data-i18n-label="toggleTheme" aria-label="${CATALOGS.en.toggleTheme}"></button>
+      <button id="theme-toggle" class="icon-btn" type="button" aria-label="${CATALOGS.en.switchToDarkTheme}" aria-pressed="false" title="${CATALOGS.en.switchToDarkTheme}"></button>
     </div>
   </header>
 
@@ -1601,7 +1605,7 @@ function storageConsoleHtml() {
   // ---- Language ----
   var lang = "en";
   try {
-    var storedLang = localStorage.getItem("takos-lang");
+    var storedLang = localStorage.getItem("takos-lang") || localStorage.getItem("takos-language");
     if (storedLang === "ja" || storedLang === "en") lang = storedLang;
     else lang = ((navigator.language || "").toLowerCase().indexOf("ja") === 0) ? "ja" : "en";
   } catch (e) { /* keep en */ }
@@ -1616,6 +1620,18 @@ function storageConsoleHtml() {
   }
   document.documentElement.lang = lang;
   var langBtn = document.getElementById("lang-toggle");
+  var themeBtn = document.getElementById("theme-toggle");
+  var SUN = ${JSON.stringify(svg(ICON_SUN, 18))};
+  var MOON = ${JSON.stringify(svg(ICON_MOON, 18))};
+  function paintTheme() {
+    if (!themeBtn) return;
+    var dark = document.documentElement.dataset.theme === "dark";
+    var label = t(dark ? "switchToLightTheme" : "switchToDarkTheme");
+    themeBtn.innerHTML = dark ? SUN : MOON;
+    themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
+    themeBtn.setAttribute("aria-label", label);
+    themeBtn.setAttribute("title", label);
+  }
   function paintLang() {
     if (!langBtn) return;
     langBtn.textContent = lang.toUpperCase();
@@ -1635,12 +1651,16 @@ function storageConsoleHtml() {
       el.setAttribute("title", t(el.getAttribute("data-i18n-label")));
     });
     paintLang();
+    paintTheme();
   }
   applyI18n();
   if (langBtn) {
     langBtn.addEventListener("click", function () {
       lang = lang === "ja" ? "en" : "ja";
-      try { localStorage.setItem("takos-lang", lang); } catch (e) { /* ignore */ }
+      try {
+        localStorage.setItem("takos-lang", lang);
+        localStorage.setItem("takos-language", lang);
+      } catch (e) { /* ignore */ }
       applyI18n();
       paintUserChip();
       renderUsage();
@@ -1651,19 +1671,30 @@ function storageConsoleHtml() {
   }
 
   // ---- Theme ----
-  var SUN = ${JSON.stringify(svg(ICON_SUN, 18))};
-  var MOON = ${JSON.stringify(svg(ICON_MOON, 18))};
-  var themeBtn = document.getElementById("theme-toggle");
-  function paintTheme() {
-    themeBtn.innerHTML = document.documentElement.dataset.theme === "dark" ? SUN : MOON;
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("takos-theme", next); } catch (e) { /* ignore */ }
+      paintTheme();
+    });
   }
-  paintTheme();
-  themeBtn.addEventListener("click", function () {
-    var next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem("takos-theme", next); } catch (e) { /* ignore */ }
-    paintTheme();
-  });
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", function (e) {
+      if ((e.key === "takos-lang" || e.key === "takos-language") && (e.newValue === "ja" || e.newValue === "en") && e.newValue !== lang) {
+        lang = e.newValue;
+        applyI18n();
+        paintUserChip();
+        renderUsage();
+        renderTrayHeader();
+        repaintUploadEntries();
+        render();
+      } else if (e.key === "takos-theme" && (e.newValue === "light" || e.newValue === "dark")) {
+        document.documentElement.dataset.theme = e.newValue;
+        paintTheme();
+      }
+    });
+  }
 
   // ---- State ----
   var state = {
@@ -6273,6 +6304,16 @@ function validRelativeKey(storagePrefix, value) {
 function validRelativePrefix(storagePrefix, value) {
   return physicalObjectKeyFits(storagePrefix, value) && !value.startsWith("/") && !value.includes("\x00");
 }
+function endpointOrigin(request, env) {
+  if (env.APP_ORIGIN_SOURCE !== "worker_endpoint" || env.APP_URL !== undefined || env.OIDC_REDIRECT_URI !== undefined || env.OIDC_CLIENT_SECRET !== undefined || !env.APP_CAPSULE_ID?.trim() || !env.OIDC_OWNER_SUB?.trim()) {
+    return;
+  }
+  const url = new URL(request.url);
+  if (url.protocol !== "https:" || url.username || url.password || url.port) {
+    return;
+  }
+  return url.origin;
+}
 async function fetchHandler(request, env, interfaceUserInfoFetch) {
   const url = new URL(request.url);
   if (request.method === "GET" && url.pathname === "/healthz") {
@@ -6287,13 +6328,15 @@ async function fetchHandler(request, env, interfaceUserInfoFetch) {
   if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/ui")) {
     return html(storageConsoleHtml());
   }
-  const mcpResponse = await handleMcpRoute(request, env, interfaceUserInfoFetch);
+  const derivedOrigin = endpointOrigin(request, env);
+  const effectiveEnv = derivedOrigin ? { ...env, APP_URL: derivedOrigin } : env;
+  const mcpResponse = await handleMcpRoute(request, effectiveEnv, interfaceUserInfoFetch);
   if (mcpResponse)
     return mcpResponse;
-  const authResponse = await handleAuthRoute(request, env);
+  const authResponse = await handleAuthRoute(request, effectiveEnv);
   if (authResponse)
     return authResponse;
-  const driveResponse = await handleDriveRoute(request, env);
+  const driveResponse = await handleDriveRoute(request, effectiveEnv);
   if (driveResponse)
     return driveResponse;
   const isListPath = url.pathname === "/o" || url.pathname === "/o/";
@@ -6303,12 +6346,12 @@ async function fetchHandler(request, env, interfaceUserInfoFetch) {
   const expectedPermission = isListPath ? request.method === "GET" ? "storage.object.list" : null : OBJECT_PERMISSION_BY_METHOD[request.method] ?? null;
   if (!expectedPermission)
     return json2({ error: "method_not_allowed" }, 405);
-  const audience = interfaceResourceUri(env, "/o", request.url);
+  const audience = interfaceResourceUri(effectiveEnv, "/o", request.url);
   if (!hasValidInterfaceOAuthConfiguration({
-    issuerUrl: env.OIDC_ISSUER_URL,
+    issuerUrl: effectiveEnv.OIDC_ISSUER_URL,
     audience,
-    workspaceId: env.APP_WORKSPACE_ID,
-    capsuleId: env.APP_CAPSULE_ID
+    workspaceId: effectiveEnv.APP_WORKSPACE_ID,
+    capsuleId: effectiveEnv.APP_CAPSULE_ID
   })) {
     return json2({ error: "interface_oauth_unconfigured" }, 503);
   }
@@ -6316,10 +6359,10 @@ async function fetchHandler(request, env, interfaceUserInfoFetch) {
   if (!bearer)
     return json2({ error: "missing_bearer_token" }, 401);
   const authorization = await authorizeInterfaceOAuthBearer(request, bearer[1], expectedPermission, {
-    issuerUrl: env.OIDC_ISSUER_URL,
+    issuerUrl: effectiveEnv.OIDC_ISSUER_URL,
     expectedAudience: audience,
-    expectedWorkspaceId: env.APP_WORKSPACE_ID,
-    expectedCapsuleId: env.APP_CAPSULE_ID,
+    expectedWorkspaceId: effectiveEnv.APP_WORKSPACE_ID,
+    expectedCapsuleId: effectiveEnv.APP_CAPSULE_ID,
     allowAppShared: true,
     ...interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}
   });

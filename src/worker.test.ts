@@ -557,4 +557,79 @@ describe("takos-storage Interface OAuth worker", () => {
     );
     expect(response.status).toBe(401);
   });
+
+  test("only an opted-in worker_endpoint installation derives the public PKCE callback", async () => {
+    const bucket = new MemoryBucket();
+    const env: Env = {
+      BUCKET: bucket,
+      APP_CAPSULE_ID: "cap_fixture",
+      OIDC_OWNER_SUB: "test-owner",
+      OIDC_ISSUER_URL: "https://accounts.example",
+      OIDC_CLIENT_ID: "public-client",
+      APP_SESSION_SECRET: "s".repeat(40),
+      APP_ORIGIN_SOURCE: "worker_endpoint",
+    };
+    const loginRequest = new Request(
+      "https://assigned.example/api/auth/login",
+      {
+        headers: {
+          "X-Forwarded-Host": "ignored.example",
+          Forwarded: "host=ignored.example",
+        },
+      },
+    );
+    const login = await worker.fetch(loginRequest, env);
+    expect(login.status).toBe(302);
+    const auth = new URL(login.headers.get("location")!);
+    expect(auth.origin).toBe("https://accounts.example");
+    expect(auth.searchParams.get("redirect_uri")).toBe(
+      "https://assigned.example/api/auth/callback/takos",
+    );
+    expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://assigned.example/api/auth/me"),
+          env,
+        )
+      ).status,
+    ).toBe(401);
+    for (const patch of [
+      { APP_ORIGIN_SOURCE: undefined },
+      { OIDC_OWNER_SUB: "" },
+      { APP_CAPSULE_ID: "" },
+      { OIDC_CLIENT_SECRET: "test-only" },
+      { APP_URL: "" },
+      { OIDC_REDIRECT_URI: "" },
+      { APP_SESSION_SECRET: undefined },
+    ]) {
+      expect(
+        (await worker.fetch(loginRequest, { ...env, ...patch })).status,
+      ).toBe(503);
+    }
+    expect(
+      (
+        await worker.fetch(
+          new Request("http://assigned.example/api/auth/me"),
+          env,
+        )
+      ).status,
+    ).toBe(503);
+    expect(
+      (
+        await worker.fetch(
+          new Request("https://assigned.example:8443/api/auth/me"),
+          env,
+        )
+      ).status,
+    ).toBe(503);
+    const pinned = await worker.fetch(loginRequest, {
+      ...env,
+      APP_URL: "https://configured.example",
+    });
+    expect(
+      new URL(pinned.headers.get("location")!).searchParams.get("redirect_uri"),
+    ).toBe("https://configured.example/api/auth/callback/takos");
+    expect(bucket.store.size).toBe(0);
+  });
 });

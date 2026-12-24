@@ -4,7 +4,7 @@ terraform {
   required_providers {
     edge = {
       source  = "registry.opentofu.org/takos-inc/edge"
-      version = "~> 1.0"
+      version = "~> 2.0"
     }
     random = {
       source  = "registry.opentofu.org/hashicorp/random"
@@ -33,12 +33,11 @@ locals {
   allocate_session_secret  = local.has_oidc && !local.has_session_secret_var
   effective_session_secret = local.has_session_secret_var ? trimspace(var.app_session_secret) : (local.allocate_session_secret ? random_bytes.app_session_secret[0].hex : "")
 
-  worker_handlers = ["fetch"]
-
   # APP_URL is optional: when omitted, Takos Storage resolves the canonical
-  # HTTPS origin from incoming requests on the assigned WorkerEndpoint.
+  # HTTPS origin from incoming requests on the assigned Worker endpoint.
   worker_vars = merge(
     var.app_url != "" ? { APP_URL = var.app_url } : {},
+    local.has_oidc && var.app_url == "" && local.redirect_uri == "" && !local.has_client_secret_var && local.capsule_id != "" && local.accounts_owner_sub != "" ? { APP_ORIGIN_SOURCE = "worker_endpoint" } : {},
     local.accounts_issuer_url != "" ? { OIDC_ISSUER_URL = local.accounts_issuer_url } : {},
     local.has_oidc ? { OIDC_CLIENT_ID = local.accounts_client_id } : {},
     local.has_oidc && local.redirect_uri != "" ? { OIDC_REDIRECT_URI = local.redirect_uri } : {},
@@ -59,25 +58,6 @@ locals {
     local.has_oidc && local.has_client_secret_var ? { OIDC_CLIENT_SECRET = trimspace(var.takosumi_accounts_client_secret) } : {},
     local.has_published_mcp_token ? { PUBLISHED_MCP_AUTH_TOKEN = trimspace(var.published_mcp_auth_token) } : {},
   )
-
-  bindings = {
-    bucket = {
-      BUCKET = "${var.project_name}-objects"
-    }
-  }
-
-  worker_bundle_revision = substr(sha256(jsonencode(local.worker_artifact)), 0, 16)
-
-  # Content-addressed name kept within the 128-character Edge resource limit so
-  # create_before_destroy rotations never collide.
-  worker_version_name = "${var.project_name}-ver-${substr(sha256(jsonencode({
-    bundle                 = local.worker_bundle_revision
-    handlers               = local.worker_handlers
-    vars                   = local.worker_vars
-    private_names          = local.worker_private_names
-    private_inputs_version = var.private_inputs_version
-    bindings               = local.bindings
-  })), 0, 16)}"
 }
 
 # Only created when OIDC drive sign-in is enabled and app_session_secret is not
@@ -87,51 +67,32 @@ resource "random_bytes" "app_session_secret" {
   length = 32
 }
 
-resource "edge_module_worker" "worker" {
-  name = var.project_name
-}
-
 resource "edge_object_bucket" "objects" {
-  name = local.bindings.bucket.BUCKET
+  name = "${var.project_name}-objects"
+  spec = {}
 }
 
-resource "edge_worker_bundle" "worker" {
-  name = "${var.project_name}-bundle-${local.worker_bundle_revision}"
-  spec = {
-    artifact = local.worker_artifact
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "edge_worker_version" "worker" {
-  name                      = local.worker_version_name
+resource "edge_worker" "worker" {
+  name                      = var.project_name
   private_inputs_wo         = length(local.worker_private_names) > 0 ? local.worker_private_inputs : null
   private_inputs_wo_version = length(local.worker_private_names) > 0 ? var.private_inputs_version : null
 
   spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
+    compatibility_date  = "2026-04-01"
+    compatibility_flags = ["global_fetch_strictly_public"]
+    code = {
+      manifest = local.worker_artifact
     }
-    bundle = {
-      resource_uid = edge_worker_bundle.worker.id
+    vars             = local.worker_vars
+    required_secrets = local.worker_private_names
+    bindings = {
+      buckets = {
+        BUCKET = { resource_uid = edge_object_bucket.objects.id }
+      }
     }
-    handlers                = local.worker_handlers
-    vars_json               = jsonencode(local.worker_vars)
-    required_sensitive_vars = local.worker_private_names
-    bucket_bindings = [
-      {
-        name     = "BUCKET"
-        resource = { resource_uid = edge_object_bucket.objects.id }
-      },
-    ]
   }
 
   lifecycle {
-    create_before_destroy = true
-
     precondition {
       condition     = var.allow_unauthenticated_drive || local.has_oidc
       error_message = "Drive sign-in requires both takosumi_accounts_issuer_url and takosumi_accounts_client_id, unless allow_unauthenticated_drive = true is explicitly set."
@@ -147,34 +108,4 @@ resource "edge_worker_version" "worker" {
       error_message = "takosumi_accounts_redirect_uri must equal <app_url>/api/auth/callback/takos when app_url is set."
     }
   }
-}
-
-resource "edge_worker_deployment" "worker" {
-  name = "${var.project_name}-deployment"
-  spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
-    }
-    versions = [
-      {
-        worker_version = {
-          resource_uid = edge_worker_version.worker.id
-        }
-        weight = 10000
-      },
-    ]
-  }
-}
-
-# WorkerEndpoint/1.0.0 requires an active WorkerDeployment before creation and
-# must be destroyed before the deployment.
-resource "edge_worker_endpoint" "worker" {
-  name = "${var.project_name}-endpoint"
-  spec = {
-    worker = {
-      resource_uid = edge_module_worker.worker.id
-    }
-  }
-
-  depends_on = [edge_worker_deployment.worker]
 }
