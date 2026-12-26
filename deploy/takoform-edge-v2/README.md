@@ -9,7 +9,7 @@ This OpenTofu module deploys Takos Storage to any Takoform v1 (`takoform.com/v1`
 
 ## Pinned Artifacts & Takosumi v2.6 1-Tap Install
 
-`variables.tf` pins the `Worker/2.0.0` ES module manifest by SHA-256 digest (direct HTTP 200, zero redirects, `identity` encoding). Release tags pin the immutable commit SHA once published on `main`. Install directly via Takosumi:
+`variables.tf` pins the `Worker/2.0.0` ES module manifest to an immutable raw GitHub commit URL and SHA-256 digest (direct HTTP 200, zero redirects, `identity` encoding). The manifest pins its Worker bundle to an immutable commit URL and file digest. Install directly via Takosumi:
 
 ```text
 https://app.takosumi.com/install?git=https%3A%2F%2Fgithub.com%2Ftakos-inc%2Ftakos-storage.git&path=deploy%2Ftakoform-edge-v2

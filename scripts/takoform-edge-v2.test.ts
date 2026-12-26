@@ -83,9 +83,15 @@ describe("Takos Storage Takoform Edge v2 module", () => {
     expect(manifest.files[0]?.path).toBe("worker.js");
     expect(manifest.files[0]?.moduleType).toBe("esm");
     expect(manifest.files[0]?.sha256).toBe(sha256(workerBytes));
+    expect(manifest.files[0]?.url).toMatch(
+      /^https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-storage\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker\.js$/u,
+    );
 
     const manifestSha = sha256(manifestBytes);
     expect(variablesTf).toContain(`default     = "${manifestSha}"`);
+    expect(variablesTf).toMatch(
+      /default\s+=\s+"https:\/\/raw\.githubusercontent\.com\/takos-inc\/takos-storage\/[0-9a-f]{40}\/deploy\/takoform-edge-v2\/artifacts\/worker-manifest\.json"/u,
+    );
 
     const tcs = JSON.parse(tcsJson) as { modulePath: string };
     expect(tcs.modulePath).toBe("deploy/takoform-edge-v2");
