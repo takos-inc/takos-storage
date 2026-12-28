@@ -30,6 +30,7 @@ const env: Env = {
   OIDC_OWNER_SUB: "fixture-owner",
   OIDC_REDIRECT_URI: redirect,
   APP_SESSION_SECRET: "synthetic-fixture-session-secret-32-bytes",
+  APP_WORKSPACE_ID: "fixture-workspace",
 };
 let restoreFetch: (() => void) | undefined;
 afterEach(() => {
@@ -423,7 +424,7 @@ describe("installed app sign-in claims", () => {
   test("app browser sessions need no compatibility Workspace configuration", async () => {
     const { config, response } = await loginAndCallback(
       "ordinary-user",
-      { APP_CAPSULE_ID: "fixture-app" },
+      { APP_CAPSULE_ID: "fixture-app", APP_WORKSPACE_ID: undefined },
       { takosumi: { capsule_id: "fixture-app" } },
     );
     expect(response.status).toBe(302);
@@ -437,14 +438,23 @@ describe("installed app sign-in claims", () => {
   });
 
   test("an unconfigured expected app ignores claimed app authority", async () => {
-    const { response } = await loginAndCallback(
+    const { config, response } = await loginAndCallback(
       "fixture-user",
       {},
       {
+        workspace_memberships: ["fixture-workspace"],
         takosumi: { capsule_id: "fixture-app", app_role: "owner" },
       },
     );
     expect(response.status).toBe(302);
+    const session = cookie(response, "takos_app_session");
+    const me = await worker.fetch(req("/api/auth/me", session), config);
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({
+      required: true,
+      sub: "fixture-user",
+      name: null,
+    });
   });
 
   test("legacy Workspace claim forms keep access without granting an app role", async () => {
