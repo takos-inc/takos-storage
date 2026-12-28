@@ -147,6 +147,7 @@ const AUTH_ENV: Partial<Env> = {
   OIDC_ISSUER_URL: "https://accounts.example",
   OIDC_CLIENT_ID: "client-1",
   APP_SESSION_SECRET: SESSION_SECRET,
+  APP_WORKSPACE_ID: "workspace-1",
 };
 
 async function sessionCookie(over: Partial<AppSession> = {}): Promise<string> {
@@ -654,6 +655,7 @@ describe("workspace drive API", () => {
     expect(res.status).toBe(503);
     const body = (await res.json()) as { missing: string[] };
     expect(body.missing).toContain("OIDC_ISSUER_URL");
+    expect(body.missing).toContain("APP_CAPSULE_ID");
   });
 });
 

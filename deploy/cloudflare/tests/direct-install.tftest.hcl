@@ -69,3 +69,55 @@ run "rejects_unauthenticated_install_without_explicit_opt_in" {
     cloudflare_workers_script.worker,
   ]
 }
+
+run "rejects_oidc_install_without_capsule_or_workspace_id" {
+  command = plan
+
+  variables {
+    takosumi_capsule_id   = ""
+    takosumi_workspace_id = ""
+  }
+
+  expect_failures = [
+    cloudflare_workers_script.worker,
+  ]
+}
+
+run "rejects_invalid_capsule_id_with_whitespace" {
+  command = plan
+
+  variables {
+    takosumi_capsule_id = "bad capsule id"
+  }
+
+  expect_failures = [
+    var.takosumi_capsule_id,
+  ]
+}
+
+run "rejects_invalid_workspace_id_with_whitespace" {
+  command = plan
+
+  variables {
+    takosumi_capsule_id   = ""
+    takosumi_workspace_id = "bad workspace id"
+  }
+
+  expect_failures = [
+    var.takosumi_workspace_id,
+  ]
+}
+
+run "accepts_legacy_workspace_id_without_capsule_id" {
+  command = plan
+
+  variables {
+    takosumi_capsule_id   = ""
+    takosumi_workspace_id = "ws_legacy_demo"
+  }
+
+  assert {
+    condition     = output.launch_url == "https://demo-storage.example-sub.workers.dev"
+    error_message = "Legacy workspace-bound OIDC install must still plan cleanly."
+  }
+}

@@ -4496,6 +4496,7 @@ var STATE_COOKIE = "takos_app_oauth_state";
 var SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 var STATE_MAX_AGE_SECONDS = 10 * 60;
 var MAX_SESSION_COOKIE_VALUE_BYTES = 3800;
+var MAX_IDENTITY_ID_LENGTH = 512;
 function envValue(env, name) {
   const value = env[name];
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
@@ -4531,6 +4532,9 @@ function canonicalBareHttpsOrigin(value, name) {
   }
   return url.origin;
 }
+function boundedIdentityId(value) {
+  return value.length > 0 && value.length <= MAX_IDENTITY_ID_LENGTH && value === value.trim() && !/\s/u.test(value);
+}
 function authMissing(env) {
   const config = authConfig(env);
   if (!config.required)
@@ -4543,6 +4547,8 @@ function authMissing(env) {
   const missing = requiredValues.flatMap(([name, value]) => value ? [] : [name]);
   if (!config.appUrl && config.redirectUri === undefined)
     missing.unshift("APP_URL");
+  if (!config.capsuleId && !config.workspaceId)
+    missing.push("APP_CAPSULE_ID");
   return missing;
 }
 function appAuthMisconfigured(env) {
@@ -4573,6 +4579,12 @@ function appAuthMisconfigured(env) {
       callbackUrl(env);
     } catch {
       invalid.push(config.redirectUri !== undefined ? "OIDC_REDIRECT_URI" : "APP_URL");
+    }
+  }
+  for (const name of ["APP_CAPSULE_ID", "APP_WORKSPACE_ID"]) {
+    const raw = env[name];
+    if (typeof raw === "string" && raw !== "" && !boundedIdentityId(raw)) {
+      invalid.push(name);
     }
   }
   return invalid.length > 0 ? Response.json({ error: "app_auth_not_configured", invalid }, { status: 503 }) : null;
@@ -4859,8 +4871,11 @@ function sessionAccessDenied(env, session) {
     }
     return null;
   }
+  if (!config.workspaceId) {
+    return Response.json({ error: "app_auth_not_configured", missing: ["APP_CAPSULE_ID"] }, { status: 503 });
+  }
   const memberships = Array.isArray(session.workspaceIds) ? session.workspaceIds : [];
-  if (config.workspaceId && !memberships.includes(config.workspaceId)) {
+  if (!memberships.includes(config.workspaceId)) {
     return Response.json({ error: "workspace_membership_required" }, { status: 403 });
   }
   return null;
@@ -4910,8 +4925,9 @@ async function requireAppAuth(env, request) {
   const denied = sessionAccessDenied(env, session);
   if (denied)
     return denied;
-  if (!config.capsuleId)
-    return null;
+  if (!config.capsuleId) {
+    return config.workspaceId ? null : Response.json({ error: "app_auth_not_configured", missing: ["APP_CAPSULE_ID"] }, { status: 503 });
+  }
   const membershipRequired = () => Response.json({ error: "app_membership_required" }, { status: 403 });
   if (!modern || typeof session.accessToken !== "string" || !session.accessToken) {
     return membershipRequired();
