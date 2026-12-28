@@ -25,6 +25,7 @@ const STATE_COOKIE = "takos_app_oauth_state";
 const SESSION_MAX_AGE_SECONDS = 12 * 60 * 60;
 const STATE_MAX_AGE_SECONDS = 10 * 60;
 const MAX_SESSION_COOKIE_VALUE_BYTES = 3_800;
+const MAX_IDENTITY_ID_LENGTH = 512;
 
 export type AppRole = "owner" | "member";
 
@@ -98,6 +99,15 @@ function canonicalBareHttpsOrigin(
   return url.origin;
 }
 
+function boundedIdentityId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= MAX_IDENTITY_ID_LENGTH &&
+    value === value.trim() &&
+    !/\s/u.test(value)
+  );
+}
+
 function authMissing(env: Env): string[] {
   const config = authConfig(env);
   if (!config.required) return [];
@@ -111,6 +121,7 @@ function authMissing(env: Env): string[] {
   );
   if (!config.appUrl && config.redirectUri === undefined)
     missing.unshift("APP_URL");
+  if (!config.capsuleId && !config.workspaceId) missing.push("APP_CAPSULE_ID");
   return missing;
 }
 
@@ -146,6 +157,12 @@ export function appAuthMisconfigured(env: Env): Response | null {
       invalid.push(
         config.redirectUri !== undefined ? "OIDC_REDIRECT_URI" : "APP_URL",
       );
+    }
+  }
+  for (const name of ["APP_CAPSULE_ID", "APP_WORKSPACE_ID"] as const) {
+    const raw = env[name];
+    if (typeof raw === "string" && raw !== "" && !boundedIdentityId(raw)) {
+      invalid.push(name);
     }
   }
   return invalid.length > 0
@@ -582,10 +599,16 @@ function sessionAccessDenied(env: Env, session: AppSession): Response | null {
     // Identity admission grants no private data access without live membership.
     return null;
   }
+  if (!config.workspaceId) {
+    return Response.json(
+      { error: "app_auth_not_configured", missing: ["APP_CAPSULE_ID"] },
+      { status: 503 },
+    );
+  }
   const memberships = Array.isArray(session.workspaceIds)
     ? session.workspaceIds
     : [];
-  if (config.workspaceId && !memberships.includes(config.workspaceId)) {
+  if (!memberships.includes(config.workspaceId)) {
     return Response.json(
       { error: "workspace_membership_required" },
       { status: 403 },
@@ -655,7 +678,14 @@ export async function requireAppAuth(
   const denied = sessionAccessDenied(env, session);
   if (denied) return denied;
   // Existing installs without Capsule context retain Workspace admission.
-  if (!config.capsuleId) return null;
+  if (!config.capsuleId) {
+    return config.workspaceId
+      ? null
+      : Response.json(
+          { error: "app_auth_not_configured", missing: ["APP_CAPSULE_ID"] },
+          { status: 503 },
+        );
+  }
   const membershipRequired = () =>
     Response.json({ error: "app_membership_required" }, { status: 403 });
   if (

@@ -434,3 +434,145 @@ describe("private shared Drive admission", () => {
     ).toBe(201);
   });
 });
+
+describe("OIDC installation identity binding fail-closed", () => {
+  test.each([
+    { APP_CAPSULE_ID: undefined, APP_WORKSPACE_ID: undefined },
+    { APP_CAPSULE_ID: "", APP_WORKSPACE_ID: "" },
+    { APP_CAPSULE_ID: "   ", APP_WORKSPACE_ID: undefined },
+  ])(
+    "OIDC install without APP_CAPSULE_ID or APP_WORKSPACE_ID (%j) fails closed with 503",
+    async (identityPatch) => {
+      const f = await fixture("owner");
+      f.effects.length = 0;
+      const callsBefore = f.calls.length;
+      const unboundEnv: Env = { ...f.env, ...identityPatch };
+      const forgedSession = `takos_app_session=${await seal(
+        {
+          sub: "arbitrary-issuer-user",
+          workspaceIds: [],
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        },
+        f.env.APP_SESSION_SECRET!,
+        "session",
+      )}`;
+
+      for (const path of [
+        "/api/auth/login",
+        "/api/auth/callback/takos?code=abc&state=xyz",
+        "/api/auth/me",
+        "/api/drive/list",
+      ]) {
+        const res = await worker.fetch(
+          new Request(`${origin}${path}`, {
+            headers: { cookie: forgedSession },
+          }),
+          unboundEnv,
+        );
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({
+          error: "app_auth_not_configured",
+          missing: ["APP_CAPSULE_ID"],
+        });
+        expect(res.headers.get("location")).toBeNull();
+        expect(res.headers.get("set-cookie")).toBeNull();
+      }
+      expect(f.calls.length).toBe(callsBefore);
+      expect(f.effects).toEqual([]);
+    },
+  );
+
+  test.each([
+    {
+      patch: { APP_CAPSULE_ID: "bad capsule id", APP_WORKSPACE_ID: undefined },
+      expectedInvalid: ["APP_CAPSULE_ID"],
+    },
+    {
+      patch: { APP_CAPSULE_ID: " leading-space", APP_WORKSPACE_ID: undefined },
+      expectedInvalid: ["APP_CAPSULE_ID"],
+    },
+    {
+      patch: { APP_CAPSULE_ID: "a".repeat(513), APP_WORKSPACE_ID: undefined },
+      expectedInvalid: ["APP_CAPSULE_ID"],
+    },
+    {
+      patch: { APP_CAPSULE_ID: "   ", APP_WORKSPACE_ID: "legacy-workspace" },
+      expectedInvalid: ["APP_CAPSULE_ID"],
+    },
+    {
+      patch: { APP_CAPSULE_ID: "app-storage", APP_WORKSPACE_ID: "bad ws id" },
+      expectedInvalid: ["APP_WORKSPACE_ID"],
+    },
+  ])(
+    "malformed identity binding %j fails closed with 503",
+    async ({ patch, expectedInvalid }) => {
+      const f = await fixture("owner");
+      f.effects.length = 0;
+      const badEnv: Env = { ...f.env, ...patch };
+      for (const path of [
+        "/api/auth/login",
+        "/api/auth/me",
+        "/api/drive/list",
+      ]) {
+        const res = await worker.fetch(
+          new Request(`${origin}${path}`, { headers: { cookie: f.session } }),
+          badEnv,
+        );
+        expect(res.status).toBe(503);
+        expect(await res.json()).toEqual({
+          error: "app_auth_not_configured",
+          invalid: expectedInvalid,
+        });
+      }
+      expect(f.effects).toEqual([]);
+    },
+  );
+
+  test("positive controls: valid capsule-only, legacy workspace-only, and explicit public mode still work", async () => {
+    const f = await fixture("member");
+    expect(
+      (
+        await f.request("/api/drive/list", "GET", {
+          ...f.env,
+          APP_WORKSPACE_ID: "",
+        })
+      ).status,
+    ).toBe(200);
+
+    const legacyCookie = `takos_app_session=${await seal(
+      {
+        sub: "legacy-member",
+        workspaceIds: ["legacy-workspace"],
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      f.env.APP_SESSION_SECRET!,
+      "session",
+    )}`;
+    const legacyEnv: Env = { ...f.env, APP_CAPSULE_ID: "" };
+    expect(
+      (
+        await worker.fetch(
+          new Request(`${origin}/api/drive/list`, {
+            headers: { cookie: legacyCookie },
+          }),
+          legacyEnv,
+        )
+      ).status,
+    ).toBe(200);
+
+    const publicUnboundEnv: Env = {
+      ...f.env,
+      APP_CAPSULE_ID: undefined,
+      APP_WORKSPACE_ID: undefined,
+      ALLOW_UNAUTHENTICATED_DRIVE: "1",
+    };
+    expect(
+      (
+        await worker.fetch(
+          new Request(`${origin}/api/drive/list`),
+          publicUnboundEnv,
+        )
+      ).status,
+    ).toBe(200);
+  });
+});

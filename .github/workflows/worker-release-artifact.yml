@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.bun-cache
@@ -33,6 +33,10 @@ jobs:
     name: Build Worker artifact
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      release_tag: ${{ steps.manifest.outputs.release_tag }}
+      worker_sha256: ${{ steps.manifest.outputs.worker_sha256 }}
+      manifest_sha256: ${{ steps.manifest.outputs.manifest_sha256 }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # pinned: v6.0.2 (2026)
         with:
@@ -64,7 +68,10 @@ jobs:
       - run: bun run build:worker
 
       - name: Write Takosumi artifact manifest
+        id: manifest
         shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           artifact="dist/worker.js"
@@ -72,15 +79,19 @@ jobs:
             echo "missing ${artifact}; build:worker must produce the deployable Worker module" >&2
             exit 1
           fi
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            release_tag="${GITHUB_REF_NAME}"
+          else
+            release_tag="${INPUT_RELEASE_TAG}"
+          fi
+          if [[ ! "${release_tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "release_tag must be SemVer-like and start with v: ${release_tag}" >&2
+            exit 1
+          fi
           sha256="$(sha256sum "${artifact}" | awk '{print $1}')"
           mkdir -p dist/takosumi-artifact
           cp "${artifact}" dist/takosumi-artifact/worker.js
           printf '%s  %s\n' "${sha256}" "worker.js" > dist/takosumi-artifact/worker.js.sha256
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            release_tag="${GITHUB_REF_NAME}"
-          else
-            release_tag="${{ inputs.release_tag }}"
-          fi
           artifact_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${release_tag}/worker.js"
           manifest_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${release_tag}/takosumi-artifact.json"
           jq -n \
@@ -107,6 +118,10 @@ jobs:
               },
               manifestUrl: $manifestUrl
             }' > dist/takosumi-artifact/takosumi-artifact.json
+          manifest_sha256="$(sha256sum dist/takosumi-artifact/takosumi-artifact.json | awk '{print $1}')"
+          printf 'release_tag=%s\n' "${release_tag}" >> "${GITHUB_OUTPUT}"
+          printf 'worker_sha256=%s\n' "${sha256}" >> "${GITHUB_OUTPUT}"
+          printf 'manifest_sha256=%s\n' "${manifest_sha256}" >> "${GITHUB_OUTPUT}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # pinned: v7.0.1 (2026)
         with:
@@ -114,11 +129,29 @@ jobs:
           path: dist/takosumi-artifact/
           if-no-files-found: error
 
+  publish:
+    name: Publish release assets
+    needs: [build]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # pinned: v8.0.2 (2026)
+        with:
+          name: takos-storage-takosumi-worker-artifact
+          path: dist/takosumi-artifact
+
       - name: Publish release assets
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+          EXPECTED_WORKER_SHA256: ${{ needs.build.outputs.worker_sha256 }}
+          EXPECTED_MANIFEST_SHA256: ${{ needs.build.outputs.manifest_sha256 }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
@@ -126,7 +159,7 @@ jobs:
             prerelease_flag=()
             target_flag=(--verify-tag)
           else
-            release_tag="${{ inputs.release_tag }}"
+            release_tag="${INPUT_RELEASE_TAG}"
             prerelease_flag=(--prerelease)
             target_flag=(--target "${GITHUB_SHA}")
           fi
@@ -134,8 +167,31 @@ jobs:
             echo "release_tag must be SemVer-like and start with v: ${release_tag}" >&2
             exit 1
           fi
-          if ! gh release view "${release_tag}" >/dev/null 2>&1; then
+          if [[ "${release_tag}" != "${EXPECTED_RELEASE_TAG}" ]]; then
+            echo "release_tag mismatch: expected ${EXPECTED_RELEASE_TAG}, got ${release_tag}" >&2
+            exit 1
+          fi
+          if [[ ! "${EXPECTED_WORKER_SHA256}" =~ ^[0-9a-f]{64}$ || ! "${EXPECTED_MANIFEST_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "missing or invalid expected artifact digest from build job" >&2
+            exit 1
+          fi
+          (cd dist/takosumi-artifact && sha256sum -c worker.js.sha256)
+          actual_worker_sha256="$(sha256sum dist/takosumi-artifact/worker.js | awk '{print $1}')"
+          actual_manifest_sha256="$(sha256sum dist/takosumi-artifact/takosumi-artifact.json | awk '{print $1}')"
+          if [[ "${actual_worker_sha256}" != "${EXPECTED_WORKER_SHA256}" || "${actual_manifest_sha256}" != "${EXPECTED_MANIFEST_SHA256}" ]]; then
+            echo "downloaded artifact digest mismatch" >&2
+            exit 1
+          fi
+          manifest_tag="$(jq -r '.releaseTag' dist/takosumi-artifact/takosumi-artifact.json)"
+          manifest_commit="$(jq -r '.commit' dist/takosumi-artifact/takosumi-artifact.json)"
+          manifest_worker_sha256="$(jq -r '.artifact.sha256' dist/takosumi-artifact/takosumi-artifact.json)"
+          if [[ "${manifest_tag}" != "${release_tag}" || "${manifest_commit}" != "${GITHUB_SHA}" || "${manifest_worker_sha256}" != "${EXPECTED_WORKER_SHA256}" ]]; then
+            echo "manifest metadata mismatch against build outputs" >&2
+            exit 1
+          fi
+          if ! gh release view "${release_tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release create "${release_tag}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --title "Takos Storage ${release_tag}" \
               --notes "Takosumi/OpenTofu Worker artifact for ${GITHUB_SHA}." \
               "${target_flag[@]}" \
@@ -152,6 +208,7 @@ jobs:
           trap 'rm -rf "${existing_dir}"' EXIT
           for asset in worker.js worker.js.sha256 takosumi-artifact.json; do
             if gh release download "${release_tag}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --pattern "${asset}" \
               --dir "${existing_dir}" >/dev/null 2>&1; then
               if ! cmp -s \
@@ -163,6 +220,7 @@ jobs:
             fi
           done
           gh release upload "${release_tag}" \
+            --repo "${GITHUB_REPOSITORY}" \
             dist/takosumi-artifact/worker.js \
             dist/takosumi-artifact/worker.js.sha256 \
             dist/takosumi-artifact/takosumi-artifact.json \

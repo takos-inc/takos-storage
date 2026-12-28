@@ -2,6 +2,10 @@ import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
 const direct = await readFile(new URL("../main.tf", import.meta.url), "utf8");
+const directCloudflare = await readFile(
+  new URL("../deploy/cloudflare/main.tf", import.meta.url),
+  "utf8",
+);
 const portable = await readFile(
   new URL("../deploy/takoform/main.tf", import.meta.url),
   "utf8",
@@ -61,5 +65,17 @@ test("portable install validates supplied identities and accepts a legacy Worksp
   );
   expect(portable).toContain(
     "takosumi_capsule_id must be empty or a bounded id without whitespace.",
+  );
+});
+
+test("direct Cloudflare module enforces OIDC installation identity binding and bounded IDs", () => {
+  expect(directCloudflare).toContain(
+    'condition     = !local.has_oidc || local.capsule_id != "" || local.workspace_id != ""',
+  );
+  expect(directCloudflare).toContain(
+    "takosumi_capsule_id must be empty or a bounded ID without whitespace.",
+  );
+  expect(directCloudflare).toContain(
+    "takosumi_workspace_id must be empty or a bounded ID without whitespace.",
   );
 });

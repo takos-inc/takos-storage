@@ -87,12 +87,24 @@ variable "takosumi_capsule_id" {
   description = "Installed app/Capsule ID matched against browser claims and Interface OAuth evidence."
   type        = string
   default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.takosumi_capsule_id) == "" || can(regex("^[^[:space:]]{1,512}$", trimspace(var.takosumi_capsule_id)))
+    error_message = "takosumi_capsule_id must be empty or a bounded ID without whitespace."
+  }
 }
 
 variable "takosumi_workspace_id" {
   description = "Optional compatibility Workspace ID matched against legacy browser membership and Interface OAuth evidence."
   type        = string
   default     = ""
+  nullable    = false
+
+  validation {
+    condition     = trimspace(var.takosumi_workspace_id) == "" || can(regex("^[^[:space:]]{1,512}$", trimspace(var.takosumi_workspace_id)))
+    error_message = "takosumi_workspace_id must be empty or a bounded ID without whitespace."
+  }
 }
 
 variable "takosumi_accounts_issuer_url" {
@@ -177,6 +189,8 @@ locals {
   custom_domain      = local.app_on_workers ? "" : local.app_host
 
   accounts_issuer_url     = trimsuffix(trimspace(var.takosumi_accounts_issuer_url), "/")
+  capsule_id              = trimspace(var.takosumi_capsule_id)
+  workspace_id            = trimspace(var.takosumi_workspace_id)
   has_oidc                = local.accounts_issuer_url != "" && trimspace(var.takosumi_accounts_client_id) != ""
   has_session_secret_var  = nonsensitive(trimspace(var.app_session_secret) != "")
   allocate_session_secret = local.has_oidc && !local.has_session_secret_var
@@ -189,8 +203,8 @@ locals {
     local.accounts_issuer_url != "" ? { OIDC_ISSUER_URL = local.accounts_issuer_url } : {},
     local.has_oidc ? { OIDC_CLIENT_ID = trimspace(var.takosumi_accounts_client_id) } : {},
     local.has_oidc && trimspace(var.takosumi_accounts_redirect_uri) != "" ? { OIDC_REDIRECT_URI = trimspace(var.takosumi_accounts_redirect_uri) } : {},
-    trimspace(var.takosumi_capsule_id) != "" ? { APP_CAPSULE_ID = trimspace(var.takosumi_capsule_id) } : {},
-    trimspace(var.takosumi_workspace_id) != "" ? { APP_WORKSPACE_ID = trimspace(var.takosumi_workspace_id) } : {},
+    local.capsule_id != "" ? { APP_CAPSULE_ID = local.capsule_id } : {},
+    local.workspace_id != "" ? { APP_WORKSPACE_ID = local.workspace_id } : {},
     var.allow_unauthenticated_drive ? { ALLOW_UNAUTHENTICATED_DRIVE = "1" } : {},
   )
 }
@@ -255,7 +269,12 @@ resource "cloudflare_workers_script" "worker" {
   lifecycle {
     precondition {
       condition     = var.allow_unauthenticated_drive || local.has_oidc
-      error_message = "Drive sign-in requires takosumi_accounts_issuer_url and takosumi_accounts_client_id, unless allow_unauthenticated_drive = true."
+      error_message = "Drive sign-in requires takosumi_accounts_issuer_url, takosumi_accounts_client_id, and takosumi_capsule_id (or legacy takosumi_workspace_id), unless allow_unauthenticated_drive = true."
+    }
+
+    precondition {
+      condition     = !local.has_oidc || local.capsule_id != "" || local.workspace_id != ""
+      error_message = "OIDC-authenticated installs require takosumi_capsule_id (or legacy takosumi_workspace_id) so browser and Interface OAuth claims match this installation."
     }
 
     precondition {
