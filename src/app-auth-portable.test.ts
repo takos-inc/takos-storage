@@ -38,8 +38,12 @@ afterEach(() => {
   restoreFetch = undefined;
 });
 
-function req(path: string, cookie?: string) {
-  return new Request(`https://untrusted-request-host.example${path}`, {
+function req(
+  path: string,
+  cookie?: string,
+  requestOrigin = "https://untrusted-request-host.example",
+) {
+  return new Request(`${requestOrigin}${path}`, {
     headers: cookie ? { cookie } : {},
   });
 }
@@ -56,10 +60,11 @@ async function loginAndCallback(
   claims: Record<string, unknown> = {
     workspace_memberships: ["fixture-workspace"],
   },
+  requestOrigin = "https://untrusted-request-host.example",
 ) {
   const config = { ...env, ...overrides };
   const login = await worker.fetch(
-    req("/api/auth/login?return_to=%2Fui"),
+    req("/api/auth/login?return_to=%2Fui", undefined, requestOrigin),
     config,
   );
   expect(login.status).toBe(302);
@@ -116,10 +121,11 @@ async function loginAndCallback(
     req(
       `/api/auth/callback/takos?code=fixture-code&state=${encodeURIComponent(state)}`,
       stateCookie,
+      requestOrigin,
     ),
     config,
   );
-  return { config, response, state, stateCookie, calls };
+  return { config, login, response, state, stateCookie, calls };
 }
 
 describe("portable registered OIDC runtime inputs", () => {
@@ -151,6 +157,32 @@ describe("portable registered OIDC runtime inputs", () => {
         })
       ).status,
     ).toBe(401);
+  });
+
+  test("Docker proxy HTTP uses the configured HTTPS app origin for all auth cookies", async () => {
+    const requestOrigin = "http://127.0.0.1:8787";
+    const { config, login, response } = await loginAndCallback(
+      "fixture-owner",
+      { APP_URL: "https://installed-storage.example" },
+      undefined,
+      requestOrigin,
+    );
+    expect(login.headers.getSetCookie().join("; ")).toContain("Secure");
+    expect(response.status).toBe(302);
+    const callbackCookies = response.headers.getSetCookie();
+    expect(callbackCookies).toHaveLength(2);
+    expect(callbackCookies.every((line) => line.includes("Secure"))).toBe(true);
+
+    const logout = await worker.fetch(
+      new Request(`${requestOrigin}/api/auth/logout`, {
+        method: "POST",
+        headers: { origin: "https://installed-storage.example" },
+      }),
+      config,
+    );
+    expect(logout.status).toBe(200);
+    expect(logout.headers.get("set-cookie")).toContain("takos_app_session=;");
+    expect(logout.headers.get("set-cookie")).toContain("Secure");
   });
 
   test("registration metadata does not restrict another legitimate Workspace member", async () => {
