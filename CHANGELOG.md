@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.5
+
+- Session and sign-in cookies are marked `Secure` when the configured public app or callback URL is HTTPS, including behind a TLS-terminating proxy.
+- The MCP server reports the package version instead of the stale `0.2.4`.
+- The Edge v2 module pins the rebuilt Worker by commit and SHA-256.
+
 ## 0.3.0
 
 - Replaced app-local `tksvc_` HMAC grants with current-state Takosumi Interface OAuth verification without static Interface id/revision module inputs.
