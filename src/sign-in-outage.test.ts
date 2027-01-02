@@ -208,7 +208,7 @@ describe("private Drive while the sign-in service fails", () => {
     accounts.userinfo = () =>
       new Promise((_, reject) => {
         deadline.signal.addEventListener("abort", () =>
-          reject(deadline.signal.reason),
+          reject(deadline.signal.reason as Error),
         );
         queueMicrotask(() => deadline.abort());
       });

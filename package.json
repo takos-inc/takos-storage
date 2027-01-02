@@ -15,7 +15,7 @@
     "audit": "bun audit --audit-level=high",
     "check:takoform": "tofu -chdir=deploy/takoform init -backend=false -lockfile=readonly && tofu -chdir=deploy/takoform validate",
     "check:edge-v2": "tofu fmt -check -recursive deploy/takoform-edge-v2",
-    "check": "bun run fmt:check && bunx tsc --noEmit && bun run check:takoform && bun run check:edge-v2 && bun run test && bun run scripts/build-worker.ts --check",
+    "check": "bun run fmt:check && bun run lint && bunx tsc --noEmit && bun run check:takoform && bun run check:edge-v2 && bun run test && bun run scripts/build-worker.ts --check",
     "lint": "bunx eslint . --max-warnings=0",
     "fmt": "bunx prettier --write .",
     "fmt:check": "bunx prettier --check ."
