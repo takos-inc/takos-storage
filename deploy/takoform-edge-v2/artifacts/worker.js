@@ -780,6 +780,92 @@ var ICON_LOCK = '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 1
 var ICON_HELP = '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 4.8.9c0 1.6-2.3 2-2.3 3.1"/><path d="M12 17h.01"/>';
 var ICON_CHECK = '<path d="M5 12.5 9.5 17 19 7.5"/>';
 var ICON_MINUS = '<path d="M6 12h12"/>';
+var SIGN_IN_FAILURE = {
+  en: {
+    again: "Sign in again",
+    restart: {
+      title: "Sign-in didn't finish",
+      body: "It was cancelled, took too long, or was started in another browser. Sign in again to continue."
+    },
+    unconfirmed: {
+      title: "Couldn't confirm your sign-in",
+      body: "The sign-in service may be unavailable for a moment. Wait a little, then sign in again."
+    },
+    denied: {
+      title: CATALOGS.en.authDenied,
+      body: CATALOGS.en.authDeniedBody
+    }
+  },
+  ja: {
+    again: "もう一度サインイン",
+    restart: {
+      title: "サインインが完了しませんでした",
+      body: "途中で取り消されたか、時間がかかりすぎたか、別のブラウザーで始められました。もう一度サインインしてください。"
+    },
+    unconfirmed: {
+      title: "サインインを確認できませんでした",
+      body: "サインインサービスが一時的に使えない可能性があります。少し待ってから、もう一度サインインしてください。"
+    },
+    denied: {
+      title: CATALOGS.ja.authDenied,
+      body: CATALOGS.ja.authDeniedBody
+    }
+  }
+};
+function storageSignInFailureHtml(failure, lang) {
+  const copy = SIGN_IN_FAILURE[lang];
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${copy[failure].title} - Takos Storage</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f8fc; --panel: #ffffff; --text: #1f1f1f; --text-soft: #5f6368;
+    --active-text: #0b57d0; --focus: #7c3aed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #161a22; --text: #e5e7eb; --text-soft: #9ca3af;
+      --active-text: #c4b5fd;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  main { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 360px; text-align: center; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 8px; color: #fff;
+    background: linear-gradient(135deg, #7c3aed, #a78bfa);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  h1, p { margin: 0; }
+  h1 { font-size: 16px; font-weight: 600; }
+  p { font-size: 13.5px; color: var(--text-soft); line-height: 1.5; }
+  a {
+    display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px;
+    padding: 8px 18px; border-radius: 999px; font-size: 14px; font-weight: 500;
+    background: var(--active-text); color: var(--panel); text-decoration: none;
+  }
+  a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <main>
+    <span class="mark">${svg(ICON_HDD, 17)}</span>
+    <h1>${copy[failure].title}</h1>
+    <p>${copy[failure].body}</p>
+    <a href="/api/auth/login">${copy.again}</a>
+  </main>
+</body>
+</html>`;
+}
 function storageConsoleHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -4490,6 +4576,75 @@ function storageConsoleHtml() {
 </html>`;
 }
 
+// src/userinfo.ts
+var USERINFO_TIMEOUT_MS = 1e4;
+var MAX_USERINFO_BYTES = 64 * 1024;
+async function readBoundedJson(response) {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength && Number(contentLength) > MAX_USERINFO_BYTES)
+    return null;
+  const reader = response.body?.getReader();
+  if (!reader)
+    return null;
+  const chunks = [];
+  let total = 0;
+  for (;; ) {
+    const { done, value } = await reader.read();
+    if (done)
+      break;
+    if (!value)
+      continue;
+    total += value.byteLength;
+    if (total > MAX_USERINFO_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return null;
+  }
+}
+async function readUserInfo(endpoint, accessToken, fetchImpl = fetch) {
+  const signal = AbortSignal.timeout(USERINFO_TIMEOUT_MS);
+  const attempt = async () => {
+    try {
+      const response = await fetchImpl(endpoint, {
+        method: "GET",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${accessToken}`
+        },
+        redirect: "manual",
+        signal
+      });
+      if (response.status === 200) {
+        const claims = await readBoundedJson(response);
+        return claims === null ? null : { kind: "claims", claims };
+      }
+      response.body?.cancel().catch(() => {});
+      if (response.status === 401 || response.status === 403) {
+        return { kind: "refused", status: response.status };
+      }
+      return response.status >= 500 ? null : { kind: "unavailable" };
+    } catch {
+      return null;
+    }
+  };
+  return await attempt() ?? (signal.aborted ? null : await attempt()) ?? { kind: "unavailable" };
+}
+function identityUnavailable() {
+  return Response.json({ error: "identity_provider_unavailable" }, { status: 503, headers: { "Retry-After": "5" } });
+}
+
 // src/app-auth.ts
 var SESSION_COOKIE = "takos_app_session";
 var STATE_COOKIE = "takos_app_oauth_state";
@@ -4774,6 +4929,7 @@ async function exchangeCode(env, code, codeVerifier) {
   const res = await fetch(tokenEndpoint, {
     method: "POST",
     redirect: "manual",
+    signal: AbortSignal.timeout(1e4),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body
   });
@@ -4818,27 +4974,14 @@ function parseAppClaims(value) {
     ...claims.app_role !== undefined ? { appRole: claims.app_role } : {}
   };
 }
-
-class UserInfoError extends Error {
-  status;
-  constructor(status) {
-    super(`OAuth userinfo failed: ${status}`);
-    this.status = status;
-  }
-}
 async function fetchUserInfo(env, accessToken) {
-  const userinfoEndpoint = issuerUrl(env, "/oauth/userinfo");
-  const res = await fetch(userinfoEndpoint, {
-    redirect: "manual",
-    signal: AbortSignal.timeout(1e4),
-    headers: { Authorization: `Bearer ${accessToken}` }
-  });
-  if (!res.ok)
-    throw new UserInfoError(res.status);
-  const body = await res.json();
+  const reply = await readUserInfo(issuerUrl(env, "/oauth/userinfo"), accessToken);
+  if (reply.kind !== "claims")
+    return reply;
+  const body = reply.claims;
   const sub = body.user?.id ?? body.sub;
   if (!sub)
-    throw new Error("OAuth userinfo response missing subject");
+    return { kind: "unavailable" };
   const workspaceIds = normalizeWorkspaceIds(body.workspace_memberships);
   const nestedWorkspaceId = body.takosumi?.workspace_id;
   const expectedWorkspaceId = authConfig(env).workspaceId;
@@ -4849,6 +4992,7 @@ async function fetchUserInfo(env, accessToken) {
     workspaceIds.push(nestedWorkspaceId);
   }
   return {
+    kind: "user",
     sub,
     name: body.user?.name ?? body.name,
     workspaceIds,
@@ -4953,20 +5097,33 @@ async function requireAppAuth(env, request) {
   if (!modern || typeof session.accessToken !== "string" || !session.accessToken) {
     return membershipRequired();
   }
-  try {
-    const user = await fetchUserInfo(env, session.accessToken);
-    if (user.sub !== session.sub || !user.appClaims || user.appClaims.capsuleId !== config.capsuleId || user.appClaims.capsuleId !== session.capsuleId || user.appClaims.appRole !== "owner" && user.appClaims.appRole !== "member" && !user.legacyMember)
-      return membershipRequired();
-    return null;
-  } catch (error) {
-    if (error instanceof UserInfoError && error.status === 401) {
-      return Response.json({ error: "reauthentication_required" }, {
-        status: 401,
-        headers: { "Set-Cookie": clearCookie(request, env, SESSION_COOKIE) }
-      });
-    }
-    return membershipRequired();
+  const user = await fetchUserInfo(env, session.accessToken);
+  if (user.kind === "unavailable")
+    return identityUnavailable();
+  if (user.kind === "refused") {
+    return user.status === 401 ? Response.json({ error: "reauthentication_required" }, {
+      status: 401,
+      headers: {
+        "Set-Cookie": clearCookie(request, env, SESSION_COOKIE)
+      }
+    }) : membershipRequired();
   }
+  if (user.sub !== session.sub || !user.appClaims || user.appClaims.capsuleId !== config.capsuleId || user.appClaims.capsuleId !== session.capsuleId || user.appClaims.appRole !== "owner" && user.appClaims.appRole !== "member" && !user.legacyMember)
+    return membershipRequired();
+  return null;
+}
+function callbackFailure(request, failure, response) {
+  if (!request.headers.get("accept")?.includes("text/html"))
+    return response;
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  headers.set("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("x-frame-options", "DENY");
+  headers.set("referrer-policy", "no-referrer");
+  const language = request.headers.get("accept-language")?.trim() ?? "";
+  return new Response(storageSignInFailureHtml(failure, /^ja\b/iu.test(language) ? "ja" : "en"), { status: response.status, headers });
 }
 async function handleAuthRoute(request, env) {
   const url = new URL(request.url);
@@ -5043,31 +5200,29 @@ async function handleAuthRoute(request, env) {
     const stateCookie = parseCookie(request.headers.get("Cookie"), STATE_COOKIE);
     const state = stateCookie ? await unseal(stateCookie, config.sessionSecret, "state") : null;
     if (!code || !returnedState || !state || state.state !== returnedState || state.exp <= Math.floor(Date.now() / 1000)) {
-      return Response.json({ error: "invalid_oauth_state" }, {
+      return callbackFailure(request, "restart", Response.json({ error: "invalid_oauth_state" }, {
         status: 400,
         headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) }
-      });
+      }));
     }
     let accessToken;
     try {
       accessToken = await exchangeCode(env, code, state.codeVerifier);
     } catch {
-      return Response.json({ error: "oauth_exchange_failed" }, {
+      return callbackFailure(request, "unconfirmed", Response.json({ error: "oauth_exchange_failed" }, {
         status: 502,
         headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) }
-      });
+      }));
     }
-    let user;
-    try {
-      user = await fetchUserInfo(env, accessToken);
-    } catch {
-      return Response.json({ error: "oauth_userinfo_failed" }, {
+    const user = await fetchUserInfo(env, accessToken);
+    if (user.kind !== "user") {
+      return callbackFailure(request, "unconfirmed", Response.json({ error: "oauth_userinfo_failed" }, {
         status: 502,
         headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) }
-      });
+      }));
     }
     if (user.appClaims === null) {
-      return Response.json({ error: "invalid_app_claim" }, { status: 403 });
+      return callbackFailure(request, "denied", Response.json({ error: "invalid_app_claim" }, { status: 403 }));
     }
     const sessionData = {
       sub: user.sub,
@@ -5078,7 +5233,7 @@ async function handleAuthRoute(request, env) {
     };
     const denied = sessionAccessDenied(env, sessionData);
     if (denied)
-      return denied;
+      return callbackFailure(request, "denied", denied);
     const session = sessionData.capsuleId !== undefined ? await sealAppSession({ ...sessionData, accessToken }, env) : await seal(sessionData, config.sessionSecret, "session");
     if (session.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
       return Response.json({ error: "session_too_large" }, {
@@ -5439,7 +5594,6 @@ async function handleDriveRoute(request, env) {
 }
 
 // src/interface-oauth-auth.ts
-var MAX_USERINFO_BYTES = 64 * 1024;
 var MAX_INTERFACE_BEARER_LENGTH = 8192;
 var MAX_EVIDENCE_ID_LENGTH = 512;
 var INTERFACE_TOKEN_PREFIX = "taksrv_";
@@ -5516,40 +5670,6 @@ function requestTargetsResource(request, resourceUri) {
 function hasValidInterfaceOAuthConfiguration(input) {
   return userInfoEndpoint(input.issuerUrl) !== null && canonicalResourceUri(input.audience ?? "") !== null && (input.workspaceId === undefined || boundedId(input.workspaceId)) && (input.capsuleId === undefined ? boundedId(input.workspaceId) : boundedId(input.capsuleId));
 }
-async function readBoundedJson(response) {
-  const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > MAX_USERINFO_BYTES)
-    return null;
-  const reader = response.body?.getReader();
-  if (!reader)
-    return null;
-  const chunks = [];
-  let total = 0;
-  for (;; ) {
-    const { done, value } = await reader.read();
-    if (done)
-      break;
-    if (!value)
-      continue;
-    total += value.byteLength;
-    if (total > MAX_USERINFO_BYTES) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(body));
-  } catch {
-    return null;
-  }
-}
 async function authorizeInterfaceOAuthBearer(request, token, expectedPermission, options) {
   const endpoint = userInfoEndpoint(options.issuerUrl);
   const expectedAudience = canonicalResourceUri(options.expectedAudience);
@@ -5558,43 +5678,30 @@ async function authorizeInterfaceOAuthBearer(request, token, expectedPermission,
   if (!endpoint || !expectedAudience || options.expectedWorkspaceId !== undefined && !boundedId(expectedWorkspaceId) || (options.expectedCapsuleId === undefined ? !boundedId(expectedWorkspaceId) : !boundedId(expectedCapsuleId)) || !validPermission(expectedPermission) || !requestTargetsResource(request, expectedAudience) || !token.startsWith(INTERFACE_TOKEN_PREFIX) || token.length <= INTERFACE_TOKEN_PREFIX.length || token.length > MAX_INTERFACE_BEARER_LENGTH || token !== token.trim() || /\s/u.test(token)) {
     return null;
   }
-  try {
-    const response = await (options.fetchImpl ?? fetch)(endpoint, {
-      method: "GET",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${token}`
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(1e4)
-    });
-    if (response.status !== 200)
-      return null;
-    const claims = await readBoundedJson(response);
-    if (!isRecord(claims) || !isRecord(claims.takosumi))
-      return null;
-    const evidence = claims.takosumi;
-    const namespace = claims.token_use === "interface_app_data" && options.allowAppShared ? appSharedNamespace(evidence, expectedCapsuleId) : null;
-    if (claims.token_use !== "interface_oauth" && namespace === null || claims.token_use === "interface_oauth" && evidence.app_data !== undefined || !boundedId(claims.sub) || claims.aud !== expectedAudience || claims.scope !== expectedPermission || evidence.workspace_id !== undefined && !boundedId(evidence.workspace_id) || !boundedId(evidence.capsule_id) || expectedWorkspaceId !== undefined && evidence.workspace_id !== undefined && evidence.workspace_id !== expectedWorkspaceId || (expectedCapsuleId !== undefined ? evidence.capsule_id !== expectedCapsuleId : evidence.workspace_id !== expectedWorkspaceId) || !boundedId(evidence.interface_id) || !boundedId(evidence.interface_binding_id) || !Number.isSafeInteger(evidence.interface_resolved_revision) || evidence.interface_resolved_revision <= 0) {
-      return null;
-    }
-    return {
-      subject: claims.sub,
-      ...boundedId(evidence.workspace_id) ? { workspaceId: evidence.workspace_id } : {},
-      capsuleId: evidence.capsule_id,
-      interfaceId: evidence.interface_id,
-      interfaceBindingId: evidence.interface_binding_id,
-      interfaceResolvedRevision: evidence.interface_resolved_revision,
-      audience: expectedAudience,
-      permission: expectedPermission,
-      ...namespace === null ? {} : { appSharedNamespace: namespace }
-    };
-  } catch {
+  const reply = await readUserInfo(endpoint, token, options.fetchImpl);
+  if (reply.kind === "unavailable")
+    return "unavailable";
+  if (reply.kind === "refused")
+    return null;
+  const claims = reply.claims;
+  if (!isRecord(claims) || !isRecord(claims.takosumi))
+    return null;
+  const evidence = claims.takosumi;
+  const namespace = claims.token_use === "interface_app_data" && options.allowAppShared ? appSharedNamespace(evidence, expectedCapsuleId) : null;
+  if (claims.token_use !== "interface_oauth" && namespace === null || claims.token_use === "interface_oauth" && evidence.app_data !== undefined || !boundedId(claims.sub) || claims.aud !== expectedAudience || claims.scope !== expectedPermission || evidence.workspace_id !== undefined && !boundedId(evidence.workspace_id) || !boundedId(evidence.capsule_id) || expectedWorkspaceId !== undefined && evidence.workspace_id !== undefined && evidence.workspace_id !== expectedWorkspaceId || (expectedCapsuleId !== undefined ? evidence.capsule_id !== expectedCapsuleId : evidence.workspace_id !== expectedWorkspaceId) || !boundedId(evidence.interface_id) || !boundedId(evidence.interface_binding_id) || !Number.isSafeInteger(evidence.interface_resolved_revision) || evidence.interface_resolved_revision <= 0) {
     return null;
   }
-}
-async function verifyInterfaceOAuthBearer(request, token, expectedPermission, options) {
-  return await authorizeInterfaceOAuthBearer(request, token, expectedPermission, options) !== null;
+  return {
+    subject: claims.sub,
+    ...boundedId(evidence.workspace_id) ? { workspaceId: evidence.workspace_id } : {},
+    capsuleId: evidence.capsule_id,
+    interfaceId: evidence.interface_id,
+    interfaceBindingId: evidence.interface_binding_id,
+    interfaceResolvedRevision: evidence.interface_resolved_revision,
+    audience: expectedAudience,
+    permission: expectedPermission,
+    ...namespace === null ? {} : { appSharedNamespace: namespace }
+  };
 }
 
 // src/mcp.ts
@@ -6074,14 +6181,18 @@ async function authorize(request, env, interfaceUserInfoFetch) {
   }
   if (configured && await constantTimeEqual(token, configured))
     return null;
-  if (interfaceOAuthConfigured && await verifyInterfaceOAuthBearer(request, token, "mcp.invoke", {
-    issuerUrl: env.OIDC_ISSUER_URL,
-    expectedAudience: audience,
-    expectedWorkspaceId: env.APP_WORKSPACE_ID,
-    expectedCapsuleId: env.APP_CAPSULE_ID,
-    ...interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}
-  })) {
-    return null;
+  if (interfaceOAuthConfigured) {
+    const authorization = await authorizeInterfaceOAuthBearer(request, token, "mcp.invoke", {
+      issuerUrl: env.OIDC_ISSUER_URL,
+      expectedAudience: audience,
+      expectedWorkspaceId: env.APP_WORKSPACE_ID,
+      expectedCapsuleId: env.APP_CAPSULE_ID,
+      ...interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}
+    });
+    if (authorization === "unavailable")
+      return identityUnavailable();
+    if (authorization)
+      return null;
   }
   return Response.json({ error: "Unauthorized" }, { status: 401 });
 }
@@ -6148,7 +6259,7 @@ async function handleMcpRoute(request, env, interfaceUserInfoFetch) {
     return jsonRpcResult(id, {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "takos-storage", version: "0.3.5" }
+      serverInfo: { name: "takos-storage", version: "0.3.6" }
     });
   }
   if (body.method === "notifications/initialized") {
@@ -6403,6 +6514,8 @@ async function fetchHandler(request, env, interfaceUserInfoFetch) {
     allowAppShared: true,
     ...interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}
   });
+  if (authorization === "unavailable")
+    return identityUnavailable();
   if (!authorization) {
     return json2({ error: "invalid_interface_oauth_token" }, 401);
   }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.6
+
+- When the sign-in service fails for a moment, Storage asks it once more. If there is still no answer, the drive, `/o` and `/mcp` answer 503 with `Retry-After`. They used to answer 401 or 403, as if access had been taken away.
+- A sign-in that fails on the way back to the app shows a page, in Japanese or English, that says what happened and offers to sign in again. It used to show raw JSON.
+
 ## 0.3.5
 
 - Session and sign-in cookies are marked `Secure` when the configured public app or callback URL is HTTPS, including behind a TLS-terminating proxy.
