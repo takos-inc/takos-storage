@@ -756,7 +756,7 @@ export async function handleMcpRoute(
     return jsonRpcResult(id, {
       protocolVersion: MCP_PROTOCOL_VERSION,
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "takos-storage", version: "0.3.6" },
+      serverInfo: { name: "takos-storage", version: "0.3.7" },
     });
   }
   if (body.method === "notifications/initialized") {

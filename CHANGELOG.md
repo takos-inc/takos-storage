@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- The same app as 0.3.6. That version was tagged, but its release files were never built because a check failed on a test file.
+
 ## 0.3.6
 
 - When the sign-in service fails for a moment, Storage asks it once more. If there is still no answer, the drive, `/o` and `/mcp` answer 503 with `Retry-After`. They used to answer 401 or 403, as if access had been taken away.
