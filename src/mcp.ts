@@ -20,9 +20,10 @@ import {
   moveDriveObject,
 } from "./drive-operations.ts";
 import {
+  authorizeInterfaceOAuthBearer,
   hasValidInterfaceOAuthConfiguration,
-  verifyInterfaceOAuthBearer,
 } from "./interface-oauth-auth.ts";
+import { identityUnavailable } from "./userinfo.ts";
 
 export const MAX_STORAGE_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_MCP_REQUEST_BYTES = 70 * 1024 * 1024;
@@ -654,17 +655,23 @@ async function authorize(
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (configured && (await constantTimeEqual(token, configured))) return null;
-  if (
-    interfaceOAuthConfigured &&
-    (await verifyInterfaceOAuthBearer(request, token, "mcp.invoke", {
-      issuerUrl: env.OIDC_ISSUER_URL,
-      expectedAudience: audience,
-      expectedWorkspaceId: env.APP_WORKSPACE_ID,
-      expectedCapsuleId: env.APP_CAPSULE_ID,
-      ...(interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}),
-    }))
-  ) {
-    return null;
+  if (interfaceOAuthConfigured) {
+    const authorization = await authorizeInterfaceOAuthBearer(
+      request,
+      token,
+      "mcp.invoke",
+      {
+        issuerUrl: env.OIDC_ISSUER_URL,
+        expectedAudience: audience,
+        expectedWorkspaceId: env.APP_WORKSPACE_ID,
+        expectedCapsuleId: env.APP_CAPSULE_ID,
+        ...(interfaceUserInfoFetch
+          ? { fetchImpl: interfaceUserInfoFetch }
+          : {}),
+      },
+    );
+    if (authorization === "unavailable") return identityUnavailable();
+    if (authorization) return null;
   }
   return Response.json({ error: "Unauthorized" }, { status: 401 });
 }

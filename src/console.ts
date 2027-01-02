@@ -463,6 +463,104 @@ const ICON_HELP =
 const ICON_CHECK = '<path d="M5 12.5 9.5 17 19 7.5"/>';
 const ICON_MINUS = '<path d="M6 12h12"/>';
 
+/** Why a sign-in that came back to the app did not finish. */
+export type SignInFailure = "restart" | "unconfirmed" | "denied";
+
+const SIGN_IN_FAILURE = {
+  en: {
+    again: "Sign in again",
+    restart: {
+      title: "Sign-in didn't finish",
+      body: "It was cancelled, took too long, or was started in another browser. Sign in again to continue.",
+    },
+    unconfirmed: {
+      title: "Couldn't confirm your sign-in",
+      body: "The sign-in service may be unavailable for a moment. Wait a little, then sign in again.",
+    },
+    denied: {
+      title: CATALOGS.en.authDenied,
+      body: CATALOGS.en.authDeniedBody,
+    },
+  },
+  ja: {
+    again: "もう一度サインイン",
+    restart: {
+      title: "サインインが完了しませんでした",
+      body: "途中で取り消されたか、時間がかかりすぎたか、別のブラウザーで始められました。もう一度サインインしてください。",
+    },
+    unconfirmed: {
+      title: "サインインを確認できませんでした",
+      body: "サインインサービスが一時的に使えない可能性があります。少し待ってから、もう一度サインインしてください。",
+    },
+    denied: {
+      title: CATALOGS.ja.authDenied,
+      body: CATALOGS.ja.authDeniedBody,
+    },
+  },
+} as const;
+
+/**
+ * The page a browser sees when its sign-in fails on the way back. Every word is
+ * fixed here; nothing from the request or from the sign-in service is shown.
+ */
+export function storageSignInFailureHtml(
+  failure: SignInFailure,
+  lang: "en" | "ja",
+): string {
+  const copy = SIGN_IN_FAILURE[lang];
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${copy[failure].title} - Takos Storage</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f8fc; --panel: #ffffff; --text: #1f1f1f; --text-soft: #5f6368;
+    --active-text: #0b57d0; --focus: #7c3aed;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --panel: #161a22; --text: #e5e7eb; --text-soft: #9ca3af;
+      --active-text: #c4b5fd;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; padding: 24px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  main { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 360px; text-align: center; }
+  .mark {
+    width: 30px; height: 30px; border-radius: 8px; color: #fff;
+    background: linear-gradient(135deg, #7c3aed, #a78bfa);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  h1, p { margin: 0; }
+  h1 { font-size: 16px; font-weight: 600; }
+  p { font-size: 13.5px; color: var(--text-soft); line-height: 1.5; }
+  a {
+    display: inline-flex; align-items: center; min-height: 44px; margin-top: 6px;
+    padding: 8px 18px; border-radius: 999px; font-size: 14px; font-weight: 500;
+    background: var(--active-text); color: var(--panel); text-decoration: none;
+  }
+  a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <main>
+    <span class="mark">${svg(ICON_HDD, 17)}</span>
+    <h1>${copy[failure].title}</h1>
+    <p>${copy[failure].body}</p>
+    <a href="/api/auth/login">${copy.again}</a>
+  </main>
+</body>
+</html>`;
+}
+
 export function storageConsoleHtml(): string {
   return `<!doctype html>
 <html lang="en">

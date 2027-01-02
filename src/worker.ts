@@ -30,6 +30,7 @@ import {
   RequestBodyTooLargeError,
 } from "./http-body.ts";
 import { physicalObjectKeyFits } from "./storage-key.ts";
+import { identityUnavailable } from "./userinfo.ts";
 
 const OBJECT_PREFIX = "/o/";
 const INTERFACE_BINDING_PREFIX = "interface-bindings/";
@@ -219,6 +220,7 @@ async function fetchHandler(
       ...(interfaceUserInfoFetch ? { fetchImpl: interfaceUserInfoFetch } : {}),
     },
   );
+  if (authorization === "unavailable") return identityUnavailable();
   if (!authorization) {
     return json({ error: "invalid_interface_oauth_token" }, 401);
   }

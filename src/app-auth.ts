@@ -18,7 +18,9 @@
  * OAuth credentials independently of browser sessions.
  */
 
+import { storageSignInFailureHtml, type SignInFailure } from "./console.ts";
 import type { Env } from "./types.ts";
+import { identityUnavailable, readUserInfo } from "./userinfo.ts";
 
 const SESSION_COOKIE = "takos_app_session";
 const STATE_COOKIE = "takos_app_oauth_state";
@@ -457,9 +459,11 @@ async function exchangeCode(
   });
   // PKCE public clients have no secret; send one only when configured.
   if (config.clientSecret) body.set("client_secret", config.clientSecret);
+  // Never repeated: a code works once, and a lost answer may have spent it.
   const res = await fetch(tokenEndpoint, {
     method: "POST",
     redirect: "manual",
+    signal: AbortSignal.timeout(10_000),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body,
   });
@@ -510,21 +514,17 @@ function parseAppClaims(
   };
 }
 
-class UserInfoError extends Error {
-  constructor(readonly status: number) {
-    super(`OAuth userinfo failed: ${status}`);
-  }
-}
-
+/**
+ * The person behind a token, or why there is no such answer. A reply without a
+ * subject is not a refusal, so it counts as "unavailable".
+ */
 async function fetchUserInfo(env: Env, accessToken: string) {
-  const userinfoEndpoint = issuerUrl(env, "/oauth/userinfo");
-  const res = await fetch(userinfoEndpoint, {
-    redirect: "manual",
-    signal: AbortSignal.timeout(10_000),
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) throw new UserInfoError(res.status);
-  const body = (await res.json()) as {
+  const reply = await readUserInfo(
+    issuerUrl(env, "/oauth/userinfo"),
+    accessToken,
+  );
+  if (reply.kind !== "claims") return reply;
+  const body = reply.claims as {
     user?: { id?: string; name?: string };
     sub?: string;
     name?: string;
@@ -537,7 +537,7 @@ async function fetchUserInfo(env: Env, accessToken: string) {
     };
   };
   const sub = body.user?.id ?? body.sub;
-  if (!sub) throw new Error("OAuth userinfo response missing subject");
+  if (!sub) return { kind: "unavailable" as const };
   const workspaceIds = normalizeWorkspaceIds(body.workspace_memberships);
   const nestedWorkspaceId = body.takosumi?.workspace_id;
   const expectedWorkspaceId = authConfig(env).workspaceId;
@@ -559,6 +559,7 @@ async function fetchUserInfo(env: Env, accessToken: string) {
     workspaceIds.push(nestedWorkspaceId);
   }
   return {
+    kind: "user" as const,
     sub,
     name: body.user?.name ?? body.name,
     workspaceIds,
@@ -722,31 +723,59 @@ export async function requireAppAuth(
   ) {
     return membershipRequired();
   }
-  try {
-    const user = await fetchUserInfo(env, session.accessToken);
-    if (
-      user.sub !== session.sub ||
-      !user.appClaims ||
-      user.appClaims.capsuleId !== config.capsuleId ||
-      user.appClaims.capsuleId !== session.capsuleId ||
-      (user.appClaims.appRole !== "owner" &&
-        user.appClaims.appRole !== "member" &&
-        !user.legacyMember)
-    )
-      return membershipRequired();
-    return null;
-  } catch (error) {
-    if (error instanceof UserInfoError && error.status === 401) {
-      return Response.json(
-        { error: "reauthentication_required" },
-        {
-          status: 401,
-          headers: { "Set-Cookie": clearCookie(request, env, SESSION_COOKIE) },
-        },
-      );
-    }
-    return membershipRequired();
+  const user = await fetchUserInfo(env, session.accessToken);
+  if (user.kind === "unavailable") return identityUnavailable();
+  if (user.kind === "refused") {
+    return user.status === 401
+      ? Response.json(
+          { error: "reauthentication_required" },
+          {
+            status: 401,
+            headers: {
+              "Set-Cookie": clearCookie(request, env, SESSION_COOKIE),
+            },
+          },
+        )
+      : membershipRequired();
   }
+  if (
+    user.sub !== session.sub ||
+    !user.appClaims ||
+    user.appClaims.capsuleId !== config.capsuleId ||
+    user.appClaims.capsuleId !== session.capsuleId ||
+    (user.appClaims.appRole !== "owner" &&
+      user.appClaims.appRole !== "member" &&
+      !user.legacyMember)
+  )
+    return membershipRequired();
+  return null;
+}
+
+/**
+ * A browser lands on the callback by navigation, so it gets a page that says
+ * what happened and how to sign in again. Every other client keeps the JSON.
+ */
+function callbackFailure(
+  request: Request,
+  failure: SignInFailure,
+  response: Response,
+): Response {
+  if (!request.headers.get("accept")?.includes("text/html")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
+  headers.set("cache-control", "no-store");
+  headers.set(
+    "content-security-policy",
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  );
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("x-frame-options", "DENY");
+  headers.set("referrer-policy", "no-referrer");
+  const language = request.headers.get("accept-language")?.trim() ?? "";
+  return new Response(
+    storageSignInFailureHtml(failure, /^ja\b/iu.test(language) ? "ja" : "en"),
+    { status: response.status, headers },
+  );
 }
 
 // ---- Routes ------------------------------------------------------------------
@@ -851,40 +880,54 @@ export async function handleAuthRoute(
       state.state !== returnedState ||
       state.exp <= Math.floor(Date.now() / 1000)
     ) {
-      return Response.json(
-        { error: "invalid_oauth_state" },
-        {
-          status: 400,
-          headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
-        },
+      return callbackFailure(
+        request,
+        "restart",
+        Response.json(
+          { error: "invalid_oauth_state" },
+          {
+            status: 400,
+            headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
+          },
+        ),
       );
     }
     let accessToken: string;
     try {
       accessToken = await exchangeCode(env, code, state.codeVerifier);
     } catch {
-      return Response.json(
-        { error: "oauth_exchange_failed" },
-        {
-          status: 502,
-          headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
-        },
+      return callbackFailure(
+        request,
+        "unconfirmed",
+        Response.json(
+          { error: "oauth_exchange_failed" },
+          {
+            status: 502,
+            headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
+          },
+        ),
       );
     }
-    let user: Awaited<ReturnType<typeof fetchUserInfo>>;
-    try {
-      user = await fetchUserInfo(env, accessToken);
-    } catch {
-      return Response.json(
-        { error: "oauth_userinfo_failed" },
-        {
-          status: 502,
-          headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
-        },
+    const user = await fetchUserInfo(env, accessToken);
+    if (user.kind !== "user") {
+      return callbackFailure(
+        request,
+        "unconfirmed",
+        Response.json(
+          { error: "oauth_userinfo_failed" },
+          {
+            status: 502,
+            headers: { "Set-Cookie": clearCookie(request, env, STATE_COOKIE) },
+          },
+        ),
       );
     }
     if (user.appClaims === null) {
-      return Response.json({ error: "invalid_app_claim" }, { status: 403 });
+      return callbackFailure(
+        request,
+        "denied",
+        Response.json({ error: "invalid_app_claim" }, { status: 403 }),
+      );
     }
     const sessionData: AppSession = {
       sub: user.sub,
@@ -899,7 +942,7 @@ export async function handleAuthRoute(
       exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_SECONDS,
     };
     const denied = sessionAccessDenied(env, sessionData);
-    if (denied) return denied;
+    if (denied) return callbackFailure(request, "denied", denied);
     const session =
       sessionData.capsuleId !== undefined
         ? await sealAppSession({ ...sessionData, accessToken }, env)

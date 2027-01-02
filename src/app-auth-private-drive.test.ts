@@ -283,8 +283,9 @@ describe("private shared Drive admission", () => {
       },
     });
     expect((await f.request("/api/drive/list")).status).toBe(200);
+    // An outage is not a lost membership; access waits until it is answered.
     f.status(503);
-    expect((await f.request("/api/drive/list")).status).toBe(403);
+    expect((await f.request("/api/drive/list")).status).toBe(503);
   });
 
   test("removing current membership denies the same previously admitted cookie", async () => {
